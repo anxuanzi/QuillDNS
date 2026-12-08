@@ -350,6 +350,18 @@ def test_lookup(page):
     expect(page.get_by_role("link", name="Answer this name locally")).to_be_visible()
     expect(page.locator(".history button")).to_have_count(2)
 
+    # A select keeps its width whatever is chosen, and its menu never cuts an option short.
+    picker = page.get_by_label("Record type")
+    narrow = picker.bounding_box()["width"]
+    picker.click()
+    options = page.get_by_role("option")
+    expect(options.filter(has_text="CNAME")).to_be_visible()
+    clipped = options.evaluate_all(
+        "(nodes) => nodes.filter((node) => [...node.querySelectorAll('*')].some((part) => part.scrollWidth > part.clientWidth + 1)).map((node) => node.innerText)")
+    assert not clipped, f"Menu options are truncated: {clipped}"
+    options.filter(has_text="CNAME").click()
+    assert abs(picker.bounding_box()["width"] - narrow) < 1, "The type select changes width with its value"
+
 
 def test_queries(page):
     page.goto(BASE + "/queries?name=api.internal.test.&source=local", wait_until="networkidle")

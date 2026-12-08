@@ -5,5 +5,6 @@
 // the exact build that is running. Local builds keep the "dev" default.
 package buildinfo
 
-// Version is the semantic version or commit the binary was built from.
+// Version names the build: a release tag ("v1.2.3"), or the branch and short
+// commit of any other build ("main-21afb32").
 var Version = "dev"

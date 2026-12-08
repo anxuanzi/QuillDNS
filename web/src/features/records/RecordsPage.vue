@@ -551,8 +551,9 @@ const rowClick = (event: MouseEvent, record: DNSRecord) => {
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .search { flex: 1 1 280px; max-width: 440px; }
-.type-filter { width: 150px; }
-.status-filter { width: 132px; }
+/* A select renders no element of its own to carry this component's style scope, so its width is set through :deep. */
+.toolbar :deep(.type-filter) { width: 150px; flex: none; }
+.toolbar :deep(.status-filter) { width: 132px; flex: none; }
 .spacer { flex: 1; }
 .segmented { display: flex; padding: 2px; border-radius: 8px; background: var(--qd-hover); border: 1px solid var(--qd-border); }
 .segmented button {
@@ -686,7 +687,7 @@ tbody tr.group.top:first-child td { border-top: 0; }
   .show-sm { display: inline-flex; }
   .spacer { display: none; }
   .search { max-width: none; flex-basis: 100%; }
-  .type-filter, .status-filter { flex: 1; width: auto; }
+  .toolbar :deep(.type-filter), .toolbar :deep(.status-filter) { flex: 1; width: auto; }
 }
 @media (max-width: 720px) {
   /* Narrow screens get two-line rows instead of a squeezed table: the name on

@@ -182,7 +182,8 @@ const verdict = computed(() => {
 .main { display: flex; flex-direction: column; gap: 16px; }
 .ask { display: flex; gap: 8px; padding: 16px 16px 0; }
 .ask-name { flex: 1; min-width: 0; }
-.ask-type { width: 116px; }
+/* A select renders no element of its own to carry this component's style scope, so its width is set through :deep. */
+.ask :deep(.ask-type) { width: 128px; flex: none; }
 .ask-help { margin: 0; padding: 10px 16px 14px; font-size: 12.5px; color: var(--qd-muted); }
 .verdict { display: flex; gap: 12px; align-items: flex-start; padding: 16px; border-radius: var(--qd-radius) var(--qd-radius) 0 0; border-bottom: 1px solid var(--qd-border); }
 .verdict.good { background: var(--qd-good-soft); }
@@ -217,7 +218,7 @@ const verdict = computed(() => {
 @media (max-width: 720px) {
   .ask { flex-wrap: wrap; }
   .ask-name { flex-basis: 100%; }
-  .ask-type { flex: 1; }
+  .ask :deep(.ask-type) { flex: 1; }
   .facts { grid-template-columns: 1fr 1fr; }
 }
 </style>

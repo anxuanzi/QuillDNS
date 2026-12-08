@@ -13,7 +13,13 @@ export default defineConfig({
       // tell a third party which pages an operator opens: every icon is compiled
       // into the bundle instead of being fetched from the Iconify API at runtime.
       icon: { clientBundle: { scan: true } },
-      ui: { colors: { primary: 'quill', neutral: 'slate' } }
+      ui: {
+        colors: { primary: 'quill', neutral: 'slate' },
+        // A menu is as wide as its control by default, which truncates options
+        // whenever the selected value is shorter than they are ("A" vs "CNAME").
+        select: { slots: { content: 'min-w-fit' } },
+        selectMenu: { slots: { content: 'min-w-fit' } }
+      }
     })
   ],
   build: { outDir: '../webassets/dist', emptyOutDir: true },

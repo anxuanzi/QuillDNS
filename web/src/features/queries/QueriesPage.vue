@@ -281,8 +281,9 @@ const slow = (ms: number) => ms >= 250
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .search { flex: 1 1 260px; max-width: 400px; }
-.pick { width: 128px; }
-.pick.wide { width: 152px; }
+/* A select renders no element of its own to carry this component's style scope, so its width is set through :deep. */
+.toolbar :deep(.pick) { width: 128px; flex: none; }
+.toolbar :deep(.pick.wide) { width: 152px; }
 .spacer { flex: 1; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; position: relative; }
 .chips:empty { display: none; }
@@ -349,7 +350,7 @@ tr.fresh { animation: qd-flash 1.6s ease-out both; }
 }
 @media (max-width: 900px) {
   .search { max-width: none; flex-basis: 100%; }
-  .pick, .pick.wide { flex: 1; width: auto; min-width: 0; }
+  .toolbar :deep(.pick), .toolbar :deep(.pick.wide) { flex: 1; width: auto; min-width: 0; }
   .hide-sm { display: none; }
 }
 @media (max-width: 720px) {

@@ -510,7 +510,7 @@ async function signOut() {
 .control { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .control code { font-size: 11.5px; }
 .short { width: 92px; }
-.medium { width: 176px; }
+.medium, .control :deep(.medium) { width: 176px; }
 .presets { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--qd-sunken); border: 1px solid var(--qd-border); }
 .preset { all: unset; cursor: pointer; padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--qd-muted); transition: background-color .12s, color .12s; }
 .preset:hover { color: var(--qd-text); }

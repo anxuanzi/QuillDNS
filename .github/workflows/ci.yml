@@ -46,7 +46,9 @@ jobs:
       - name: Validate Docker Compose example
         run: docker compose -f deploy/compose.yaml config --quiet
       - name: Build container image
-        run: docker build -f deploy/Dockerfile -t quilldns:ci .
+        run: |
+          docker build -f deploy/Dockerfile --build-arg "VERSION=ci-${GITHUB_SHA::7}" -t quilldns:ci .
+          test "$(docker run --rm quilldns:ci -version)" = "quilldns ci-${GITHUB_SHA::7}"
       - name: Smoke-test self-contained container and persisted records
         run: |
           set -euo pipefail
@@ -112,6 +114,23 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
       - uses: docker/setup-buildx-action@v3
+      # One version string names the build everywhere: it is stamped into the
+      # binary, shown in the console and published as an image tag. Releases
+      # are their tag (v1.2.3); every other build is <branch>-<7-char commit>.
+      - name: Compute build version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            version="$REF_NAME"
+          else
+            branch="$(printf '%s' "$REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
+            version="${branch}-${GITHUB_SHA::7}"
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "Build version: $version" >> "$GITHUB_STEP_SUMMARY"
       - name: Extract image tags and labels
         id: meta
         uses: docker/metadata-action@v5
@@ -120,6 +139,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ steps.version.outputs.value }},enable=${{ github.ref_type == 'branch' }}
             type=sha,prefix=sha-,format=long
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -145,7 +165,7 @@ jobs:
           provenance: true
           sbom: true
           build-args: |
-            VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+            VERSION=${{ steps.version.outputs.value }}
       - name: Verify published manifest
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
