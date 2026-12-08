@@ -30,8 +30,16 @@ export function formatMsShort(ms: number): string {
   return Number((ms / 1000).toPrecision(3)) + ' s'
 }
 
-/** Build versions are tags ("v1.4.2") or a development marker ("dev"). */
-export const formatVersion = (version: string) => /^v?\d/.test(version) ? 'v' + version.replace(/^v/, '') : version
+/**
+ * Build versions are release tags ("v1.4.2"), branch builds ("main-21afb32")
+ * or the development marker ("dev"). Only releases get a "v"; a bare commit
+ * id, as older images were stamped with, is cut to its usual short form.
+ */
+export function formatVersion(version: string): string {
+  if (/^v?\d+\.\d+/.test(version)) return 'v' + version.replace(/^v/, '')
+  if (/^[0-9a-f]{12,40}$/.test(version)) return version.slice(0, 7)
+  return version
+}
 
 export function formatPercent(ratio: number, digits = 1): string {
   if (!Number.isFinite(ratio)) return '—'

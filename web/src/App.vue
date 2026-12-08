@@ -158,7 +158,7 @@ const canSignOut = computed(() => session.value?.authenticated && session.value.
           </RouterLink>
         </nav>
         <div class="sidebar-foot">
-          <RouterLink to="/settings/upstreams" class="health" :class="health.tone" :title="health.label">
+          <RouterLink to="/settings/upstreams" class="health" :class="health.tone" :title="health.label + (system ? ' · ' + formatVersion(system.version) : '')">
             <span class="health-dot" />
             <span class="health-text">
               <strong>{{ health.label }}</strong>
@@ -286,6 +286,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .health.bad .health-dot { background: var(--qd-bad-mark); color: var(--qd-bad-mark); animation: qd-pulse 1.2s infinite; }
 .health-text { display: flex; flex-direction: column; min-width: 0; font-size: 11.5px; color: var(--qd-muted); white-space: nowrap; }
 .health-text strong { font-size: 12.5px; font-weight: 600; color: var(--qd-text); overflow: hidden; text-overflow: ellipsis; }
+.health-text span { overflow: hidden; text-overflow: ellipsis; }
 
 .collapsed .sidebar { width: 58px; }
 .collapsed .nav-label, .collapsed .nav-count, .collapsed .brand-name, .collapsed .health-text { display: none; }

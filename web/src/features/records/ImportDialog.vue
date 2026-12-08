@@ -21,11 +21,11 @@ watch(open, value => { if (value) { text.value = ''; serverError.value = '' } })
 
 const example = [
   '# hosts file',
-  '10.0.0.5   grafana.internal.example.com',
+  '10.0.0.5   app.internal.example.com',
   '',
   '# zone file, or just: name TYPE value',
   'api.internal.example.com.  300  IN  A      10.0.0.8',
-  'status.internal.example.com    CNAME  grafana.internal.example.com'
+  'status.internal.example.com    CNAME  app.internal.example.com'
 ].join('\n')
 
 const rows = computed(() => {
@@ -104,8 +104,8 @@ async function run() {
                     <td class="mono value">{{ rdata(row.record) }}</td>
                     <td class="right num">{{ formatTTL(row.record.ttl) }}</td>
                   </template>
-                  <td v-else colspan="4" class="mono value">{{ row.source }}</td>
-                  <td><span class="qd-chip" :class="statusTone[row.status]" :title="row.error">{{ row.error ?? statusLabel[row.status] }}</span></td>
+                  <td v-else colspan="4" class="rejected"><span class="mono">{{ row.source }}</span><span class="reason">{{ row.error }}</span></td>
+                  <td><span class="qd-chip" :class="statusTone[row.status]">{{ statusLabel[row.status] }}</span></td>
                 </tr>
               </tbody>
             </table>
@@ -141,7 +141,10 @@ async function run() {
 .default-ttl { display: inline-flex; align-items: center; gap: 8px; }
 .preview { border: 1px solid var(--qd-border); border-radius: 10px; overflow: hidden; max-height: 300px; overflow-y: auto; }
 .value { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
-.faded td:not(:last-child) { opacity: .55; }
+.faded td:not(:last-child):not(.rejected) { opacity: .55; }
+.rejected { white-space: normal; padding-top: 6px; padding-bottom: 6px; }
+.rejected .mono { display: block; color: var(--qd-muted); overflow-wrap: anywhere; }
+.rejected .reason { display: block; margin-top: 1px; font-size: 12px; color: var(--qd-bad); }
 .summary { font-size: 13px; color: var(--qd-muted); }
 .summary strong { color: var(--qd-text); }
 .bad { color: var(--qd-bad); font-weight: 600; }

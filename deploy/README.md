@@ -16,7 +16,7 @@ docker compose up -d
 
 Open **http://127.0.0.1:8080** on the Docker host and use `dig @127.0.0.1 -p 1053 example.org`.
 
-The image is `ghcr.io/anxuanzi/quilldns:edge` (newest verified main build). Versioned tags appear when a `vX.Y.Z` release is published. If the package cannot be pulled anonymously, its GHCR package owner must set **Package settings → Change visibility → Public**. GitHub currently creates new packages as private unless made public.
+The image is `ghcr.io/anxuanzi/quilldns:edge` (newest verified main build, also published as `:main`). Versioned tags appear when a `vX.Y.Z` release is published. If the package cannot be pulled anonymously, its GHCR package owner must set **Package settings → Change visibility → Public**. GitHub currently creates new packages as private unless made public.
 
 ### Docker run alternative
 
@@ -105,7 +105,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-For predictable upgrades, use an explicit image tag (for example `QUILLDNS_IMAGE_TAG=1.0.0`) or pin a verified digest rather than relying on `edge`. A named volume `quilldns_data` retains SQLite databases across restarts and upgrades. The **database schema and app compatibility** still need to be checked before downgrading; take a consistent backup before major version changes.
+For predictable upgrades, use an explicit image tag (for example `QUILLDNS_IMAGE_TAG=1.0.0`) a single build such as `QUILLDNS_IMAGE_TAG=main-21afb32`, or pin a verified digest rather than relying on `edge`. A named volume `quilldns_data` retains SQLite databases across restarts and upgrades. The **database schema and app compatibility** still need to be checked before downgrading; take a consistent backup before major version changes.
 
 Do not copy a running SQLite database file alone without its WAL state. Use SQLite's backup facility or stop the container before backing up the named volume.
 
@@ -115,13 +115,15 @@ CI builds and tests the Go binary, embedded Vue UI, Docker runtime and live brow
 
 | Git ref | Image tags |
 | --- | --- |
-| `main` | `edge`, `sha-<full commit SHA>` |
-| `v1.2.3` | `1.2.3`, `1.2`, `sha-<full commit SHA>`, `latest` |
-| `v1.2.3-rc.1` | `1.2.3-rc.1`, `sha-<full commit SHA>` (no `latest`) |
+| `main` | `main-<7-char commit>` (for example `main-21afb32`), `main`, `edge` |
+| `v1.2.3` | `1.2.3`, `1.2`, `latest` |
+| `v1.2.3-rc.1` | `1.2.3-rc.1` (no `latest`) |
+
+`main-<7-char commit>` never moves: it names one build. `main` always points at the newest verified build of the branch, and `edge` is the same image under its older name. Full-commit `sha-…` tags are no longer published; images pushed under them earlier remain pullable.
 
 Architectures: `linux/amd64` and `linux/arm64`. A GitHub package's public visibility is a package-owner setting; package publishing cannot guarantee that anonymous pulls are enabled. This is an infrastructure packaging feature, not a claim that QuillDNS has completed every production-readiness gate.
 
-Each build stamps its version into the binary (`-ldflags -X .../internal/buildinfo.Version=...`): tags build as their tag name, main builds as the commit SHA. `quilldns -version`, `/api/v1/health` and the `quilldns_build_info` Prometheus metric all report it, so you can always confirm exactly which build production runs.
+Each build stamps its version into the binary (`-ldflags -X .../internal/buildinfo.Version=...`): tags build as their tag name, main builds as `main-<7-char commit>`, the same string as their image tag. The console shows it in the sidebar and under Settings → About, so a running instance tells you which image to pull to reproduce it. `quilldns -version`, `/api/v1/health` and the `quilldns_build_info` Prometheus metric all report it, so you can always confirm exactly which build production runs.
 
 ### Cross-platform build details
 

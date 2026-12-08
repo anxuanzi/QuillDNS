@@ -69,6 +69,9 @@ func TestPurgeEverythingEmptiesTheLogAndKeepsLogging(t *testing.T) {
 	c.Record(Event{Time: now, Name: "ring.test.", Type: "A", Client: "10.0.0.1", Source: "local", Rcode: "NOERROR"})
 	waitFor(t, "the live event to be stored", func() bool { return c.StorageStats(ctx).Rows == 5001 })
 	before := c.StorageStats(ctx).SizeBytes
+	if data := c.StorageStats(ctx).DataBytes; data <= 0 || data > before {
+		t.Fatalf("data size %d outside the file size %d", data, before)
+	}
 
 	result, err := c.Purge(ctx, time.Time{}, true)
 	if err != nil || result.Deleted != 5001 || !result.StatisticsCleared || !result.Compacted {
