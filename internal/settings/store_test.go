@@ -36,3 +36,40 @@ func TestUpstreamsPersistAndValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestLogRetentionPersistsValidatesAndResets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sqlite")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.LogRetention(); err != nil || found {
+		t.Fatalf("fresh store reports a saved retention: %v %v", found, err)
+	}
+	for _, invalid := range []LogRetention{{Days: 0, MaxRows: 100_000}, {Days: 366, MaxRows: 100_000}, {Days: 7, MaxRows: 999}, {Days: 7, MaxRows: 50_000_001}} {
+		if err = s.SaveLogRetention(invalid); err == nil {
+			t.Errorf("accepted invalid retention %+v", invalid)
+		}
+	}
+	if err = s.SaveLogRetention(LogRetention{Days: 14, MaxRows: 2_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	saved, found, err := s.LogRetention()
+	if err != nil || !found || saved.Days != 14 || saved.MaxRows != 2_000_000 {
+		t.Fatalf("saved retention %+v %v %v", saved, found, err)
+	}
+	if err = s.ClearLogRetention(); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ = s.LogRetention(); found {
+		t.Fatal("retention still saved after reset")
+	}
+}

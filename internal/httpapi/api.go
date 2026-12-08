@@ -43,6 +43,9 @@ type Runtime struct {
 	AllowNetworks []string `json:"allow_networks"`
 	DataPath      string   `json:"data_path"`
 	AuthMode      string   `json:"auth_mode"`
+	// LogRetention is the query-log retention the process was started with.
+	// A retention saved from the console takes precedence over it.
+	LogRetention settings.LogRetention `json:"log_retention"`
 }
 
 func (a *API) Handler() http.Handler {
@@ -66,6 +69,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/metrics/resolver", a.resolverHealth)
 	mux.HandleFunc("GET /api/v1/queries", a.queries)
 	mux.HandleFunc("GET /api/v1/queries/export", a.exportQueries)
+	mux.HandleFunc("POST /api/v1/queries/purge", a.purgeQueries)
+	mux.HandleFunc("PUT /api/v1/queries/retention", a.putRetention)
+	mux.HandleFunc("DELETE /api/v1/queries/retention", a.resetRetention)
 	mux.HandleFunc("POST /api/v1/dns/resolve", a.lookup)
 	mux.HandleFunc("POST /api/v1/cache/flush", a.flushCache)
 	mux.HandleFunc("GET /api/v1/system", a.system)
@@ -315,7 +321,7 @@ func (a *API) system(w http.ResponseWriter, r *http.Request) {
 		"uptime_seconds": int64(time.Since(a.started).Seconds()),
 		"runtime":        a.Runtime,
 		"records":        len(a.Records.List()),
-		"query_log":      a.Telemetry.StorageStats(r.Context()),
+		"query_log":      a.queryLog(r.Context()),
 	})
 }
 func (a *API) delete(w http.ResponseWriter, r *http.Request) {

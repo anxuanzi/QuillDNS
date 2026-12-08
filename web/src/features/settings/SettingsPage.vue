@@ -83,8 +83,10 @@ async function saveUpstreams() {
   }
 }
 onBeforeRouteLeave(async to => {
-  if (!dirty.value || to.name === 'settings') return true
-  return confirm({ title: 'Discard unsaved upstream changes?', description: 'The resolver list was edited but not saved.', confirmLabel: 'Discard changes', danger: true })
+  if (to.name === 'settings') return true
+  if (dirty.value) return confirm({ title: 'Discard unsaved upstream changes?', description: 'The resolver list was edited but not saved.', confirmLabel: 'Discard changes', danger: true })
+  if (retentionDirty.value) return confirm({ title: 'Discard unsaved retention changes?', description: 'The query log retention was edited but not saved.', confirmLabel: 'Discard changes', danger: true })
+  return true
 })
 const statusLabel = { healthy: 'Healthy', failing: 'Failing', cooling: 'Cooling down' }
 const statusTone = { healthy: 'good', failing: 'bad', cooling: 'warn' }
@@ -125,6 +127,99 @@ const coverage = computed(() => {
   const byRows = fill.value >= 0.97
   return { seconds, byRows, perDay: seconds > 0 ? info.rows / seconds * 86400 : 0 }
 })
+
+// Retention: how long and how much is kept. Saved values apply at once and
+// take precedence over the flags and environment the server started with.
+const DAY_PRESETS = [1, 7, 14, 30, 90]
+const days = ref<number | undefined>()
+const maxRows = ref<number | undefined>()
+watch(() => [log.value?.retention_days, log.value?.max_rows] as const, ([savedDays, savedRows], previous) => {
+  // Follow the server unless the reader is in the middle of an edit.
+  if (days.value === undefined || days.value === previous?.[0]) days.value = savedDays
+  if (maxRows.value === undefined || maxRows.value === previous?.[1]) maxRows.value = savedRows
+}, { immediate: true })
+const retentionDirty = computed(() => !!log.value && (days.value !== log.value.retention_days || maxRows.value !== log.value.max_rows))
+const retentionProblem = computed(() => {
+  const limits = log.value?.limits
+  if (!limits) return ''
+  if (!Number.isInteger(days.value) || days.value! < limits.min_days || days.value! > limits.max_days) return 'Keep queries for ' + limits.min_days + ' to ' + limits.max_days + ' days.'
+  if (!Number.isInteger(maxRows.value) || maxRows.value! < limits.min_rows || maxRows.value! > limits.max_rows) return 'The row limit must be between ' + formatInt(limits.min_rows) + ' and ' + formatInt(limits.max_rows) + '.'
+  return ''
+})
+// Measured on this log when it holds enough rows to be representative.
+const bytesPerRow = computed(() => log.value && log.value.rows >= 10_000 ? log.value.size_bytes / log.value.rows : 210)
+// Lowering a limit removes what is beyond it as soon as it is saved.
+const retentionRemoves = computed(() => {
+  const info = log.value
+  if (!info || !retentionDirty.value || retentionProblem.value) return false
+  const tooMany = maxRows.value! < info.rows
+  const tooOld = !!info.oldest && Date.now() - new Date(info.oldest).getTime() > days.value! * 86_400_000
+  return tooMany || tooOld
+})
+const discardRetention = () => { days.value = log.value?.retention_days; maxRows.value = log.value?.max_rows }
+const savingRetention = ref(false)
+async function applyRetention(action: () => Promise<unknown>, done: string) {
+  if (savingRetention.value) return
+  savingRetention.value = true
+  try {
+    await action()
+    days.value = maxRows.value = undefined
+    await cache.invalidateQueries({ key: ['system'] })
+    toast.add({ title: done, description: 'Queries beyond the limits are removed now, and from here on every hour.', icon: 'i-lucide-circle-check', color: 'success' })
+    // Removal runs in the background; show its effect without a manual refresh.
+    window.setTimeout(() => { void refetchSystem() }, 1500)
+  } catch (error) {
+    toast.add({ title: 'Retention was not changed', description: errorMessage(error), icon: 'i-lucide-circle-x', color: 'error', duration: 9000 })
+  } finally {
+    savingRetention.value = false
+  }
+}
+const saveRetention = () => {
+  if (!retentionDirty.value || retentionProblem.value) return
+  return applyRetention(() => api.setRetention({ retention_days: days.value!, max_rows: maxRows.value! }), 'Retention saved')
+}
+const resetRetention = () => applyRetention(api.resetRetention, 'Startup retention restored')
+
+// Clearing: remove logged queries now, on request.
+const PURGE_SCOPES = [
+  { label: 'Older than 1 day', value: '1' },
+  { label: 'Older than 7 days', value: '7' },
+  { label: 'Older than 30 days', value: '30' },
+  { label: 'Older than 90 days', value: '90' },
+  { label: 'Everything', value: 'all' }
+]
+const purgeScope = ref('7')
+const purgeStatistics = ref(false)
+const purging = ref(false)
+async function purge() {
+  const all = purgeScope.value === 'all'
+  const age = Number(purgeScope.value)
+  const span = all ? '' : age === 1 ? '1 day' : age + ' days'
+  const ok = await confirm({
+    title: all ? 'Clear the whole query log?' : 'Remove queries older than ' + span + '?',
+    description: (all
+      ? 'All ' + formatInt(log.value?.rows ?? 0) + ' logged queries are removed.'
+      : 'Every logged query older than ' + span + ' is removed.') +
+      (purgeStatistics.value ? ' Dashboard statistics for the same period are reset too.' : ' Dashboard charts and totals are kept.') +
+      ' DNS records and settings are not affected. This cannot be undone.',
+    confirmLabel: all ? 'Clear query log' : 'Remove queries',
+    danger: true
+  })
+  if (!ok) return
+  purging.value = true
+  try {
+    const result = await api.purgeQueries(all ? { all: true, statistics: purgeStatistics.value } : { older_than_days: age, statistics: purgeStatistics.value })
+    await Promise.all([cache.invalidateQueries({ key: ['system'] }), cache.invalidateQueries({ key: ['overview'] }), cache.invalidateQueries({ key: ['tops'] })])
+    const freed = result.compacted ? ' The freed disk space was returned to the system.' : result.deleted ? ' The freed space is reused by new queries.' : ''
+    toast.add(result.deleted || result.statistics_cleared
+      ? { title: 'Removed ' + formatInt(result.deleted) + (result.deleted === 1 ? ' query' : ' queries'), description: (result.statistics_cleared ? 'Dashboard statistics were reset.' : 'Dashboard statistics were kept.') + freed, icon: 'i-lucide-trash-2', color: 'success' }
+      : { title: 'Nothing to remove', description: 'No logged query is older than ' + span + '.', icon: 'i-lucide-circle-check', color: 'neutral' })
+  } catch (error) {
+    toast.add({ title: 'The query log was not cleared', description: errorMessage(error), icon: 'i-lucide-circle-x', color: 'error', duration: 9000 })
+  } finally {
+    purging.value = false
+  }
+}
 
 async function signOut() {
   try {
@@ -257,17 +352,92 @@ async function signOut() {
             </div>
             <dl class="props">
               <div><dt>Oldest query kept</dt><dd>{{ log?.oldest ? formatDateTime(log.oldest) + ' (' + formatAgo(log.oldest) + ')' : 'none yet' }}</dd></div>
-              <div><dt>Row budget</dt><dd class="num">{{ formatInt(log?.max_rows) }} rows <code class="mono dim">QUILLDNS_LOG_MAX_ROWS</code></dd></div>
-              <div><dt>Retention</dt><dd class="num">{{ log?.retention_days }} days <code class="mono dim">QUILLDNS_LOG_RETENTION_DAYS</code></dd></div>
               <div><dt>Size on disk</dt><dd class="num">{{ formatBytes(log?.size_bytes ?? 0) }}</dd></div>
               <div><dt>Data directory</dt><dd class="mono">{{ system?.runtime.data_path }}</dd></div>
             </dl>
             <footer v-if="coverage" class="qd-card-foot">
               <template v-if="coverage.byRows">
-                The row budget is full, so the log reaches back only <strong>{{ formatDuration(coverage.seconds) }}</strong> at the current rate of about {{ formatCount(coverage.perDay) }} queries a day.
-                To keep {{ log?.retention_days }} days of searchable history, set <code class="mono">QUILLDNS_LOG_MAX_ROWS</code> to about {{ formatCount(Math.min(5_000_000, coverage.perDay * (log?.retention_days ?? 7))) }}<template v-if="coverage.perDay * (log?.retention_days ?? 7) > 5_000_000"> (the maximum)</template>.
+                The row limit is reached, so the log goes back only <strong>{{ formatDuration(coverage.seconds) }}</strong> at the current rate of about {{ formatCount(coverage.perDay) }} queries a day.
+                Keeping {{ log?.retention_days }} days needs a row limit of about {{ formatCount(Math.min(log?.limits.max_rows ?? Infinity, coverage.perDay * (log?.retention_days ?? 7))) }}<template v-if="coverage.perDay * (log?.retention_days ?? 7) > (log?.limits.max_rows ?? Infinity)"> (the maximum)</template>.
               </template>
-              <template v-else>The log currently reaches back {{ formatDuration(coverage.seconds) }}. Older rows are removed after {{ log?.retention_days }} days or when the row budget is reached, whichever comes first.</template>
+              <template v-else>The log currently goes back {{ formatDuration(coverage.seconds) }}.</template>
+            </footer>
+          </section>
+
+          <section class="qd-card">
+            <header class="pane-head">
+              <h2>Retention</h2>
+              <p>Logged queries are removed automatically once they are older than the retention period, or once the log holds more rows than the limit, whichever comes first. The check runs every hour.</p>
+            </header>
+            <form @submit.prevent="saveRetention">
+              <div class="fields">
+                <div class="field">
+                  <label for="retention-days">Keep queries for</label>
+                  <div class="control">
+                    <UInput id="retention-days" v-model.number="days" type="number" class="short num" :min="log?.limits.min_days" :max="log?.limits.max_days" step="1" />
+                    <span class="muted">days</span>
+                    <span class="presets" role="group" aria-label="Retention presets">
+                      <button v-for="preset in DAY_PRESETS" :key="preset" type="button" class="preset" :aria-pressed="days === preset" @click="days = preset">{{ preset }}d</button>
+                    </span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="retention-rows">Row limit</label>
+                  <div class="control">
+                    <UInput id="retention-rows" v-model.number="maxRows" type="number" class="medium num" :min="log?.limits.min_rows" :max="log?.limits.max_rows" step="1000" />
+                    <span v-if="maxRows && !retentionProblem" class="muted">{{ formatInt(maxRows) }} rows, which keeps the log under about {{ formatBytes(maxRows * bytesPerRow) }} on disk</span>
+                    <span v-else class="muted">rows</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <span class="field-label">Source</span>
+                  <div class="control">
+                    <template v-if="log?.retention_source === 'console'">
+                      <span class="qd-chip accent">Set here</span>
+                      <span class="muted">Overrides the startup configuration ({{ log.startup.retention_days }} days, {{ formatInt(log.startup.max_rows) }} rows).</span>
+                    </template>
+                    <template v-else>
+                      <span class="muted">Startup configuration (<code class="mono">QUILLDNS_LOG_RETENTION_DAYS</code>, <code class="mono">QUILLDNS_LOG_MAX_ROWS</code>). Saving here overrides it.</span>
+                    </template>
+                  </div>
+                </div>
+              </div>
+              <footer class="save-bar" :class="{ dirty: retentionDirty }">
+                <span v-if="retentionDirty && retentionProblem" class="problem"><UIcon name="i-lucide-circle-alert" />{{ retentionProblem }}</span>
+                <span v-else-if="retentionRemoves" class="problem warn"><UIcon name="i-lucide-triangle-alert" />Saving removes the queries beyond the new limits right away.</span>
+                <span v-else-if="retentionDirty" class="muted">Unsaved changes. Saving takes effect immediately, without a restart.</span>
+                <span v-else class="dim">Dashboard charts and totals are kept for 90 days regardless.</span>
+                <div class="save-actions">
+                  <UButton v-if="log?.retention_source === 'console' && !retentionDirty" type="button" color="neutral" variant="ghost" :loading="savingRetention" @click="resetRetention">Use startup configuration</UButton>
+                  <UButton type="button" color="neutral" variant="ghost" :disabled="!retentionDirty" @click="discardRetention">Discard</UButton>
+                  <UButton type="submit" :loading="savingRetention" :disabled="!retentionDirty || !!retentionProblem">Save retention</UButton>
+                </div>
+              </footer>
+            </form>
+          </section>
+
+          <section class="qd-card">
+            <header class="pane-head">
+              <h2>Clear the query log</h2>
+              <p>Remove logged queries now instead of waiting for retention. DNS records, settings and the resolver cache are not affected.</p>
+            </header>
+            <div class="fields">
+              <div class="field">
+                <label for="purge-scope">Remove</label>
+                <div class="control">
+                  <USelect id="purge-scope" v-model="purgeScope" :items="PURGE_SCOPES" class="medium" aria-label="Queries to remove" />
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label">Statistics</span>
+                <div class="control">
+                  <label class="tick"><input v-model="purgeStatistics" type="checkbox">Also reset dashboard charts and totals for the same period</label>
+                </div>
+              </div>
+            </div>
+            <footer class="save-bar">
+              <span class="muted">{{ purgeScope === 'all' ? 'Removes all ' + formatInt(log?.rows ?? 0) + ' logged queries.' : 'Newer queries stay searchable.' }} This cannot be undone.</span>
+              <UButton color="error" variant="outline" icon="i-lucide-trash-2" :loading="purging" :disabled="!log?.persistent" @click="purge">Clear log…</UButton>
             </footer>
           </section>
         </template>
@@ -333,6 +503,22 @@ async function signOut() {
 .props dd { margin: 0; color: var(--qd-text); display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .props dd.wrap { gap: 6px 12px; }
 .props code { font-size: 11.5px; }
+.fields { padding: 6px 20px; }
+.field { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--qd-border); font-size: 13px; align-items: center; }
+.field:last-child { border-bottom: 0; }
+.field > label, .field-label { color: var(--qd-muted); }
+.control { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.control code { font-size: 11.5px; }
+.short { width: 92px; }
+.medium { width: 176px; }
+.presets { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--qd-sunken); border: 1px solid var(--qd-border); }
+.preset { all: unset; cursor: pointer; padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--qd-muted); transition: background-color .12s, color .12s; }
+.preset:hover { color: var(--qd-text); }
+.preset[aria-pressed="true"] { background: var(--qd-panel); color: var(--qd-text); box-shadow: var(--qd-shadow); }
+.preset:focus-visible { outline: 2px solid var(--qd-accent); }
+.problem.warn { color: var(--qd-warn); }
+.tick { display: inline-flex; align-items: center; gap: 9px; color: var(--qd-text); cursor: pointer; }
+.tick input { width: 15px; height: 15px; margin: 0; accent-color: var(--qd-accent); cursor: pointer; }
 .budget { padding: 16px 20px 6px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .budget-line { display: flex; justify-content: space-between; color: var(--qd-text-2); }
 .budget-line strong { color: var(--qd-text); font-size: 15px; }
@@ -350,6 +536,7 @@ async function signOut() {
   .section-link { flex: none; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .props div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .field { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .health-detail { display: none; }
   .address { width: auto; flex: 1; min-width: 0; }
   .health { flex: none; }

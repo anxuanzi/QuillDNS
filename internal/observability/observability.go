@@ -60,8 +60,9 @@ type Collector struct {
 	upstreamLatency float64
 	db              *sql.DB
 	dbRead          *sql.DB
-	retention       time.Duration
-	maxRows         int
+	retention       atomic.Int64 // nanoseconds; changeable at runtime
+	maxRows         atomic.Int64
+	pruneNow        chan struct{}
 	queue           chan Event
 	done            chan struct{}
 	once            sync.Once
@@ -98,6 +99,9 @@ func Open(path string, ringSize, retentionDays, maxRows int) (*Collector, error)
 	db.SetMaxOpenConns(1)
 	for _, statement := range []string{
 		"PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=5000",
+		// Without a limit the write-ahead log keeps the size of its largest
+		// transaction forever; a migration or purge can leave it at hundreds of MB.
+		"PRAGMA journal_size_limit=67108864",
 		"CREATE TABLE IF NOT EXISTS queries(id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, client TEXT NOT NULL, source TEXT NOT NULL, rcode TEXT NOT NULL, duration_ms REAL NOT NULL)",
 	} {
 		if _, err = db.Exec(statement); err != nil {
@@ -148,8 +152,9 @@ func Open(path string, ringSize, retentionDays, maxRows int) (*Collector, error)
 	c.db = db
 	c.dbRead = read
 	c.path = path
-	c.retention = time.Duration(max(retentionDays, 1)) * 24 * time.Hour
-	c.maxRows = max(maxRows, 1)
+	c.retention.Store(int64(time.Duration(max(retentionDays, 1)) * 24 * time.Hour))
+	c.maxRows.Store(int64(max(maxRows, 1)))
+	c.pruneNow = make(chan struct{}, 1)
 	c.queue = make(chan Event, 8192)
 	c.done = make(chan struct{})
 	go c.worker()
@@ -384,6 +389,12 @@ func (c *Collector) worker() {
 		case <-prune.C:
 			c.prune(time.Now(), drain)
 			prune.Reset(time.Hour)
+		case <-c.pruneNow:
+			// A retention change applies now, not at the next hourly pass, and
+			// an operator who shortened it expects the disk space back.
+			c.prune(time.Now(), drain)
+			drain()
+			c.compact()
 		}
 	}
 }
@@ -425,8 +436,8 @@ const pruneChunk = 20_000
 func (c *Collector) prune(now time.Time, between func()) {
 	var byAge, byBudget sql.NullInt64
 	_ = c.db.QueryRow("SELECT id FROM queries WHERE epoch < ? ORDER BY epoch DESC, id DESC LIMIT 1",
-		now.Add(-c.retention).Unix()).Scan(&byAge)
-	_ = c.db.QueryRow("SELECT MAX(id) - ? FROM queries", c.maxRows).Scan(&byBudget)
+		now.Add(-time.Duration(c.retention.Load())).Unix()).Scan(&byAge)
+	_ = c.db.QueryRow("SELECT MAX(id) - ? FROM queries", c.maxRows.Load()).Scan(&byBudget)
 	cutoff := max(byAge.Int64, byBudget.Int64)
 	for cutoff > 0 {
 		result, err := c.db.Exec("DELETE FROM queries WHERE id IN (SELECT id FROM queries WHERE id <= ? ORDER BY id LIMIT ?)", cutoff, pruneChunk)
@@ -473,7 +484,7 @@ type StorageStats struct {
 // StorageStats reports the size and age of the persisted query log. Every
 // figure comes from an index edge or the filesystem, never a table scan.
 func (c *Collector) StorageStats(ctx context.Context) StorageStats {
-	stats := StorageStats{RetentionDays: int(c.retention / (24 * time.Hour)), MaxRows: c.maxRows}
+	stats := StorageStats{RetentionDays: int(time.Duration(c.retention.Load()) / (24 * time.Hour)), MaxRows: int(c.maxRows.Load())}
 	if c.dbRead == nil {
 		return stats
 	}

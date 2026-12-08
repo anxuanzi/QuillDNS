@@ -397,13 +397,66 @@ def test_settings(page):
     page.goto(BASE + "/settings/storage", wait_until="networkidle")
     expect(page.get_by_role("heading", name="Query log storage", exact=True)).to_be_visible()
     expect(page.get_by_text("QUILLDNS_LOG_MAX_ROWS").first).to_be_visible()
+
+    # Retention is edited here, applies without a restart and survives a reload.
+    days = page.get_by_label("Keep queries for")
+    expect(days).to_have_value("7")
+    save = page.get_by_role("button", name="Save retention")
+    expect(save).to_be_disabled()
+    page.get_by_role("group", name="Retention presets").get_by_role("button", name="30d").click()
+    expect(days).to_have_value("30")
+    page.get_by_label("Row limit").fill("10")
+    expect(save).to_be_disabled()  # below the minimum
+    page.get_by_label("Row limit").fill("250000")
+    expect(save).to_be_enabled()
+    save.click()
+    expect(page.get_by_text("Retention saved", exact=True)).to_be_visible(timeout=15000)
+    stored = api("GET", "/api/v1/system")["query_log"]
+    assert (stored["retention_days"], stored["max_rows"], stored["retention_source"]) == (30, 250000, "console"), stored
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_label("Keep queries for")).to_have_value("30")
+    expect(page.get_by_text("Set here", exact=True)).to_be_visible()
     screenshot(page, "10-settings-storage.png")
+    page.get_by_role("button", name="Use startup configuration").click()
+    expect(page.get_by_text("Startup retention restored", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_label("Keep queries for")).to_have_value("7")
+    assert api("GET", "/api/v1/system")["query_log"]["retention_source"] == "startup"
+
+    # Clearing asks first, and removing "older than" leaves today's queries alone.
+    before = api("GET", "/api/v1/system")["query_log"]["rows"]
+    assert before >= 13, before
+    page.get_by_label("Queries to remove").click()
+    page.get_by_role("option", name="Older than 30 days").click()
+    page.get_by_role("button", name="Clear log…").click()
+    dialog = page.get_by_role("dialog", name="Remove queries older than 30 days?")
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    page.get_by_role("button", name="Clear log…").click()
+    dialog.get_by_role("button", name="Remove queries").click()
+    expect(page.get_by_text("Nothing to remove", exact=True)).to_be_visible(timeout=15000)
+    assert api("GET", "/api/v1/system")["query_log"]["rows"] == before
     page.goto(BASE + "/settings/access", wait_until="networkidle")
     expect(page.get_by_text("Allowed client networks")).to_be_visible()
 
     # Unknown addresses get a real not-found page, not a blank screen.
     page.goto(BASE + "/no/such/page", wait_until="networkidle")
     expect(page.get_by_text("This page does not exist")).to_be_visible()
+
+
+def test_clear_log(page):
+    """Runs last: it empties the query log the other tests read."""
+    page.goto(BASE + "/settings/storage", wait_until="networkidle")
+    page.get_by_label("Queries to remove").click()
+    page.get_by_role("option", name="Everything").click()
+    page.get_by_role("button", name="Clear log…").click()
+    page.get_by_role("dialog", name="Clear the whole query log?").get_by_role("button", name="Clear query log").click()
+    expect(page.get_by_text(re.compile(r"^Removed \d+ queries$"))).to_be_visible(timeout=15000)
+    assert api("GET", "/api/v1/system")["query_log"]["rows"] == 0
+    assert api("GET", "/api/v1/queries?count=1&limit=25")["total"] == 0
+    # Statistics were kept, so the dashboard still knows about the traffic.
+    assert api("GET", "/api/v1/metrics/overview?window=1h")["current"]["queries"] >= 13
+    expect(page.get_by_text(re.compile(r"^0 of [\d,]+ rows$"))).to_be_visible(timeout=15000)
+    screenshot(page, "16-settings-cleared.png")
 
 
 def test_command_palette(page):
@@ -462,6 +515,7 @@ def main():
         test_settings(page)
         test_command_palette(page)
         test_mobile(browser, problems)
+        test_clear_log(page)
         assert not problems, "Frontend problems: " + "; ".join(problems)
         browser.close()
     print("ok: console acceptance passed")

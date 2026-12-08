@@ -12,6 +12,9 @@ The HTTP transport validates JSON and orchestrates Records, Settings, Resolution
 | GET/PUT | /api/v1/upstreams | View and change live upstream resolvers |
 | GET | /api/v1/queries | Paginated, filterable persistent query history |
 | GET | /api/v1/queries/export | CSV download of filtered history (50,000-row cap) |
+| POST | /api/v1/queries/purge | Remove logged queries now: `{"all":true}`, `{"older_than_days":7}` or `{"before":"<RFC 3339 time>"}`, optionally with `"statistics":true` |
+| PUT | /api/v1/queries/retention | Save and apply the log retention: `{"retention_days":7,"max_rows":5000000}` |
+| DELETE | /api/v1/queries/retention | Forget the saved retention and return to the startup configuration |
 | GET | /api/v1/metrics/summary | Built-in process counters |
 | GET | /api/v1/metrics/overview | Window totals, the previous window's totals and the chart series (`window=1h`, `6h`, `24h` default, `7d`, `30d`) |
 | GET | /api/v1/metrics/trend | The chart series alone, for the same windows |
@@ -53,5 +56,20 @@ POST /api/v1/records/batch
 ```
 
 Records carry an optional `note` (up to 200 characters, for an owner or a ticket) and a server-set `updated_at`.
+
+## Query log retention and purge
+
+`GET /api/v1/system` reports the log under `query_log`: rows, oldest entry, size on disk, the retention in force, whether it comes from the console or from startup configuration (`retention_source`), the startup values and the accepted bounds.
+
+A purge request names exactly one scope and answers with what it removed:
+
+```text
+POST /api/v1/queries/purge
+{"older_than_days": 30, "statistics": false}
+
+{"deleted": 412873, "statistics_cleared": false, "compacted": false, "query_log": {…}}
+```
+
+Per-minute statistics (the dashboard's charts and totals) are kept unless `statistics` is set. DNS records, settings and the resolver cache are never affected.
 
 Management operates only on loopback unless OIDC is configured. All mutating endpoints require same-origin browser requests, and settings are written to SQLite before being applied.

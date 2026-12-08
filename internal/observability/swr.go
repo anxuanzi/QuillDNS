@@ -45,6 +45,9 @@ func (c *swrCache[T]) get(key string, ttl time.Duration, compute func() (T, erro
 					fresh, err := c.compute(compute)
 					c.mu.Lock()
 					if err == nil {
+						if c.entries == nil {
+							c.entries = make(map[string]*swrEntry[T])
+						}
 						c.entries[key] = &swrEntry[T]{value: fresh, computed: time.Now()}
 					} else {
 						entry.refreshing = false
@@ -85,4 +88,12 @@ func (c *swrCache[T]) compute(compute func() (T, error)) (T, error) {
 	c.flight.Lock()
 	defer c.flight.Unlock()
 	return compute()
+}
+
+// reset drops every entry. A refresh already running may still store its
+// result, which is at worst one TTL stale.
+func (c *swrCache[T]) reset() {
+	c.mu.Lock()
+	c.entries = nil
+	c.mu.Unlock()
 }

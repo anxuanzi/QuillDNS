@@ -149,15 +149,24 @@ export interface SystemInfo {
     auth_mode: string
   }
   records: number
-  query_log: {
-    rows: number
-    oldest?: string
-    size_bytes: number
-    retention_days: number
-    max_rows: number
-    persistent: boolean
-  }
+  query_log: QueryLogInfo
 }
+
+export interface LogRetention { retention_days: number, max_rows: number }
+
+export interface QueryLogInfo extends LogRetention {
+  rows: number
+  oldest?: string
+  size_bytes: number
+  persistent: boolean
+  /** "console" when saved from the settings page, "startup" when it comes from flags, environment or defaults. */
+  retention_source: 'console' | 'startup'
+  startup: LogRetention
+  limits: { min_days: number, max_days: number, min_rows: number, max_rows: number }
+}
+
+export interface PurgeRequest { all?: boolean, older_than_days?: number, statistics?: boolean }
+export interface PurgeResult { deleted: number, statistics_cleared: boolean, compacted: boolean, query_log: QueryLogInfo }
 
 export interface LookupResult {
   name: string
@@ -244,6 +253,12 @@ export const api = {
   queries: (filter: QueryLogFilter = {}) => request<QueryLogPage>('/queries?' + search({ ...filter })),
   queriesExportPath: (filter: QueryLogFilter = {}) =>
     '/api/v1/queries/export?' + search({ ...filter }, ['cursor', 'count', 'limit']),
+
+  setRetention: (retention: LogRetention) => request<QueryLogInfo>('/queries/retention', json('PUT', retention)),
+  resetRetention: () => request<QueryLogInfo>('/queries/retention', { method: 'DELETE' }),
+  // Removing tens of millions of rows takes a while; give it far longer than an ordinary call.
+  purgeQueries: (purge: PurgeRequest) =>
+    request<PurgeResult>('/queries/purge', { ...json('POST', purge), signal: AbortSignal.timeout(600000) }),
 
   lookup: (name: string, type: string) => request<LookupResult>('/dns/resolve', json('POST', { name, type })),
   flushCache: () => request<{ flushed: number }>('/cache/flush', { method: 'POST' }),

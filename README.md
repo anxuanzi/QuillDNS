@@ -201,8 +201,10 @@ The Go server now supports `QUILLDNS_*` environment variables for containerized 
 | `QUILLDNS_HTTP_LISTEN` | `127.0.0.1:8080` | Embedded management UI + API |
 | `QUILLDNS_ALLOW_NETWORKS` | `127.0.0.0/8,::1/128` | Permitted DNS client subnets |
 | `QUILLDNS_UPSTREAMS` | `1.1.1.1:53,8.8.8.8:53` | Comma-separated fallback resolvers |
-| `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep persisted query history (1–365) |
-| `QUILLDNS_LOG_MAX_ROWS` | `100000` | Cap on persisted query-history rows (1,000–5,000,000) |
+| `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep logged queries before they are removed automatically (1–365) |
+| `QUILLDNS_LOG_MAX_ROWS` | `5000000` | Safety limit on logged rows, about 1 GB on disk (1,000–50,000,000) |
+
+Logged queries are kept for 7 days and then removed automatically. Both limits can be changed without a restart under **Settings → Query log storage**, where the log can also be cleared on demand; a retention saved there takes precedence over these variables.
 
 The image also accepts the optional `QUILLDNS_OIDC_*` authentication variables. Copy [the Docker Compose environment example](deploy/.env.example) to customize an installation. Run `cd deploy && docker compose up -d` from a cloned repository, or keep a downloaded `compose.yaml` alongside your `.env` file.
 

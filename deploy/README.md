@@ -42,10 +42,10 @@ All DNS server settings accept environment variables. **Explicit CLI flags win o
 | `QUILLDNS_HTTP_LISTEN` | `127.0.0.1:8080` | Embedded Vue UI + REST API bind address |
 | `QUILLDNS_UPSTREAMS` | `1.1.1.1:53,8.8.8.8:53` | Comma-separated public DNS upstreams |
 | `QUILLDNS_ALLOW_NETWORKS` | `127.0.0.0/8,::1/128` | Allowed DNS client CIDRs |
-| `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep persisted query history (1–365) |
-| `QUILLDNS_LOG_MAX_ROWS` | `100000` | Cap on persisted query-history rows (1,000–5,000,000) |
+| `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep logged queries before they are removed automatically (1–365) |
+| `QUILLDNS_LOG_MAX_ROWS` | `5000000` | Safety limit on logged rows, about 1 GB on disk (1,000–50,000,000) |
 
-Query history is pruned hourly against **both** limits, so logging can never grow without bound even under heavy query load.
+Query history is pruned hourly against **both** limits, so logging can never grow without bound even under heavy query load. Both can also be changed at runtime in the console (Settings → Query log storage); a retention saved there is stored in the database and takes precedence over these variables until it is reset there.
 
 Optional OIDC (all values must be configured consistently):
 

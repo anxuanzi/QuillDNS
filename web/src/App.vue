@@ -100,6 +100,7 @@ const groups = computed(() => {
         { label: 'Import records', icon: 'i-lucide-upload', onSelect: () => run(() => router.push({ path: '/records', query: { import: '1' } })) },
         { label: 'Show failing queries', icon: 'i-lucide-triangle-alert', onSelect: () => run(() => router.push({ path: '/queries', query: { rcode: '!NOERROR' } })) },
         { label: 'Edit upstream resolvers', icon: 'i-lucide-server', onSelect: () => run(() => router.push('/settings/upstreams')) },
+        { label: 'Clear query log or change retention', icon: 'i-lucide-hard-drive', onSelect: () => run(() => router.push('/settings/storage')) },
         { label: mode.value === 'light' ? 'Switch to dark theme' : 'Switch to light theme', icon: mode.value === 'light' ? 'i-lucide-moon' : 'i-lucide-sun', onSelect: () => run(toggleTheme) }
       ]
     },
