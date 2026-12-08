@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/miekg/dns"
 )
@@ -23,7 +26,15 @@ type Record struct {
 	Flags    uint8  `json:"flags,omitempty"`
 	Tag      string `json:"tag,omitempty"`
 	Enabled  bool   `json:"enabled"`
+	// Note is free-form operator documentation: an owner, a ticket, a reason.
+	Note string `json:"note,omitempty"`
+	// UpdatedAt is when the record was last saved; unset on records written
+	// before it was tracked.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
+
+// MaxNoteLength bounds the operator note on a record.
+const MaxNoteLength = 200
 
 // Normalize applies absolute DNS naming and rejects malformed hostnames.
 func Normalize(name string) (string, error) {
@@ -57,6 +68,10 @@ func (r *Record) Validate() error {
 	r.Name = n
 	if r.TTL == 0 || r.TTL > 86400 {
 		return errors.New("TTL must be between 1 and 86400 seconds")
+	}
+	r.Note = strings.TrimSpace(r.Note)
+	if utf8.RuneCountInString(r.Note) > MaxNoteLength || strings.ContainsFunc(r.Note, unicode.IsControl) {
+		return fmt.Errorf("note must be at most %d characters on one line", MaxNoteLength)
 	}
 	r.Type = strings.ToUpper(strings.TrimSpace(r.Type))
 	switch r.Type {

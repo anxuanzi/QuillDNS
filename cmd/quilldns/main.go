@@ -90,7 +90,17 @@ func main() {
 	go func() { errch <- udp.ListenAndServe() }()
 	go func() { errch <- tcp.ListenAndServe() }()
 
-	api := (&httpapi.API{Records: store, DNS: server, Telemetry: telemetry, Settings: resolverSettings}).Handler()
+	authMode := "local"
+	if os.Getenv("QUILLDNS_OIDC_ISSUER") != "" {
+		authMode = "oidc"
+	}
+	networks := strings.Split(allowed, ",")
+	for i := range networks {
+		networks[i] = strings.TrimSpace(networks[i])
+	}
+	api := (&httpapi.API{Records: store, DNS: server, Telemetry: telemetry, Settings: resolverSettings, Runtime: httpapi.Runtime{
+		DNSListen: dnsListen, HTTPListen: listen, AllowNetworks: networks, DataPath: data, AuthMode: authMode,
+	}}).Handler()
 	var oidcManager *auth.Manager
 	oidcSettings := auth.Config{
 		Issuer:        os.Getenv("QUILLDNS_OIDC_ISSUER"),

@@ -26,7 +26,7 @@ func TestLatencySummaryRollingPercentilesAndSourceAverages(t *testing.T) {
 	}
 }
 
-func TestTrendSQLiteFiveMinuteBuckets(t *testing.T) {
+func TestTrendSQLiteMinuteBuckets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queries.sqlite")
 	c, err := Open(path, 32, 7, 100000)
 	if err != nil {
@@ -47,11 +47,16 @@ func TestTrendSQLiteFiveMinuteBuckets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(points) != 12 || points[11].Queries != 2 || points[11].Local != 1 || points[11].Upstream != 1 || math.Abs(points[11].AverageLatencyMS-6) > 0.01 {
-		t.Fatalf("unexpected stored trend: %+v", points)
+	// One-minute buckets: the events sit in the bucket before the open one.
+	if len(points) != 60 {
+		t.Fatalf("expected 60 one-minute buckets, got %d", len(points))
 	}
-	if points[11].Time.IsZero() {
-		t.Fatal("live bucket lost its timestamp")
+	stored := points[58]
+	if !stored.Time.Equal(base) || stored.Queries != 2 || stored.Local != 1 || stored.Upstream != 1 || math.Abs(stored.AverageLatencyMS-6) > 0.01 {
+		t.Fatalf("unexpected stored trend bucket: %+v", stored)
+	}
+	if points[59].Time.IsZero() || points[59].Queries != 0 {
+		t.Fatalf("unexpected live bucket: %+v", points[59])
 	}
 }
 

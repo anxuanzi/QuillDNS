@@ -107,7 +107,7 @@ func build(items []Record) (*Snapshot, error) {
 		}
 		identity := fmt.Sprintf("%s|%s|%s|%d|%d|%d", r.Name, r.Type, r.Value, r.Priority, r.Weight, r.Port)
 		if unique[identity] {
-			return nil, ErrConflict
+			return nil, fmt.Errorf("%w: %s %s %s is defined twice", ErrConflict, r.Name, r.Type, r.Value)
 		}
 		unique[identity] = true
 		types := owners[r.Name]
@@ -122,9 +122,9 @@ func build(items []Record) (*Snapshot, error) {
 		qt := dns.StringToType[r.Type]
 		snap.Index[r.Name][qt] = append(snap.Index[r.Name][qt], r)
 	}
-	for _, types := range owners {
+	for name, types := range owners {
 		if types["CNAME"] && len(types) > 1 {
-			return nil, ErrConflict
+			return nil, fmt.Errorf("%w: %s has a CNAME and cannot hold other record types", ErrConflict, name)
 		}
 	}
 	sort.Slice(snap.Items, func(i, j int) bool {
@@ -153,57 +153,85 @@ func (s *Store) Lookup(name string, kind uint16) ([]dns.RR, bool) {
 	}
 	return ans, true
 }
+
+// Save creates the record, or replaces the stored record with the same ID.
 func (s *Store) Save(record Record) error {
-	if err := record.Validate(); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	items := append([]Record(nil), s.snapshot.Load().Items...)
-	found := false
-	for i := range items {
-		if items[i].ID == record.ID {
-			items[i] = record
-			found = true
-			break
+	return s.Apply([]Record{record}, nil)
+}
+
+// Delete removes one record by ID.
+func (s *Store) Delete(id string) error {
+	return s.Apply(nil, []string{id})
+}
+
+// Apply deletes and then upserts a set of records as one atomic change: the
+// result is validated as a whole, written in a single transaction and
+// published as a single snapshot, so resolvers never observe a half-applied
+// import or bulk edit. Any invalid record, conflict or unknown delete ID
+// rejects the entire change.
+func (s *Store) Apply(upserts []Record, deletes []string) error {
+	upserts = append([]Record(nil), upserts...)
+	for i := range upserts {
+		if err := upserts[i].Validate(); err != nil {
+			if len(upserts) > 1 {
+				// In a batch the caller needs to know which entry is at fault.
+				return fmt.Errorf("%s: %w", strings.TrimSpace(upserts[i].Name), err)
+			}
+			return err
 		}
 	}
-	if !found {
-		items = append(items, record)
-	}
-	snap, err := build(items)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec("INSERT INTO dns_records(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", record.ID, string(raw))
-	if err != nil {
-		return err
-	}
-	s.snapshot.Store(snap)
-	return nil
-}
-func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old := s.snapshot.Load().Items
-	items := make([]Record, 0, len(old))
-	for _, r := range old {
-		if r.ID != id {
-			items = append(items, r)
-		}
+	removed := make(map[string]bool, len(deletes))
+	for _, id := range deletes {
+		removed[id] = true
 	}
-	if len(items) == len(old) {
+	position := make(map[string]int, len(old)+len(upserts))
+	items := make([]Record, 0, len(old)+len(upserts))
+	for _, r := range old {
+		if removed[r.ID] {
+			delete(removed, r.ID)
+			continue
+		}
+		position[r.ID] = len(items)
+		items = append(items, r)
+	}
+	if len(removed) > 0 {
 		return ErrNotFound
+	}
+	for _, r := range upserts {
+		if at, exists := position[r.ID]; exists {
+			items[at] = r
+			continue
+		}
+		position[r.ID] = len(items)
+		items = append(items, r)
 	}
 	snap, err := build(items)
 	if err != nil {
 		return err
 	}
-	if _, err = s.db.Exec("DELETE FROM dns_records WHERE id=?", id); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range deletes {
+		if _, err = tx.Exec("DELETE FROM dns_records WHERE id=?", id); err != nil {
+			return err
+		}
+	}
+	for _, r := range upserts {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO dns_records(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", r.ID, string(raw)); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	s.snapshot.Store(snap)

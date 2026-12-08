@@ -1,6 +1,7 @@
 package records
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -58,7 +59,7 @@ func TestDuplicateActiveRRRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.ID = "b"
-	if err = s.Save(r); err != ErrConflict {
+	if err = s.Save(r); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected conflict, got %v", err)
 	}
 }

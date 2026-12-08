@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -70,10 +71,10 @@ type Collector struct {
 	rcodeCounts     sync.Map
 	countMu         sync.Mutex
 	countCache      map[string]countEntry
-	trendMu         sync.Mutex
-	trendCache      map[string]cachedTrend
-	topsMu          sync.Mutex
-	topsCache       map[string]cachedTops
+	overviews       overviewCache
+	topsCache       swrCache[Tops]
+	usageCache      swrCache[Usage]
+	path            string
 }
 
 func New(max int) *Collector {
@@ -98,7 +99,6 @@ func Open(path string, ringSize, retentionDays, maxRows int) (*Collector, error)
 	for _, statement := range []string{
 		"PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=5000",
 		"CREATE TABLE IF NOT EXISTS queries(id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, client TEXT NOT NULL, source TEXT NOT NULL, rcode TEXT NOT NULL, duration_ms REAL NOT NULL)",
-		"CREATE INDEX IF NOT EXISTS queries_time ON queries(time DESC)",
 	} {
 		if _, err = db.Exec(statement); err != nil {
 			db.Close()
@@ -118,9 +118,26 @@ func Open(path string, ringSize, retentionDays, maxRows int) (*Collector, error)
 			return nil, err
 		}
 	}
-	if _, err = db.Exec("UPDATE queries SET epoch = CAST(strftime('%s', time) AS INTEGER) WHERE epoch IS NULL"); err != nil {
+	// Every time-bounded read (history windows, top lists, retention) resolves
+	// through this index; with it the NULL backfill below is a no-op lookup on
+	// every later start. The old text index on time is superseded by it.
+	for _, statement := range []string{
+		"CREATE INDEX IF NOT EXISTS queries_epoch ON queries(epoch)",
+		"UPDATE queries SET epoch = CAST(strftime('%s', time) AS INTEGER) WHERE epoch IS NULL",
+		"DROP INDEX IF EXISTS queries_time",
+	} {
+		if _, err = db.Exec(statement); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("index query history: %w", err)
+		}
+	}
+	backfilled, err := initRollups(db)
+	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("backfill query epochs: %w", err)
+		return nil, err
+	}
+	if backfilled {
+		slog.Info("built per-minute query statistics from existing history", "path", path)
 	}
 	read, err := openReadPool(path)
 	if err != nil {
@@ -130,6 +147,7 @@ func Open(path string, ringSize, retentionDays, maxRows int) (*Collector, error)
 	c := New(ringSize)
 	c.db = db
 	c.dbRead = read
+	c.path = path
 	c.retention = time.Duration(max(retentionDays, 1)) * 24 * time.Hour
 	c.maxRows = max(maxRows, 1)
 	c.queue = make(chan Event, 8192)
@@ -322,31 +340,33 @@ func (c *Collector) worker() {
 		if len(batch) == 0 {
 			return
 		}
-		tx, err := c.db.Begin()
-		if err != nil {
-			c.dropped.Add(uint64(len(batch)))
-			batch = batch[:0]
-			return
-		}
-		stmt, err := tx.Prepare("INSERT INTO queries(time,epoch,name,type,client,source,rcode,duration_ms) VALUES(?,?,?,?,?,?,?,?)")
-		if err == nil {
-			for _, e := range batch {
-				start := e.Time.UTC()
-				if _, err = stmt.Exec(start.Format(time.RFC3339Nano), start.Unix(), e.Name, e.Type, e.Client, e.Source, e.Rcode, e.DurationMS); err != nil {
-					break
-				}
-			}
-			stmt.Close()
-		}
-		if err != nil {
-			_ = tx.Rollback()
-			c.dropped.Add(uint64(len(batch)))
-		} else if err = tx.Commit(); err != nil {
+		if err := c.persist(batch); err != nil {
 			c.dropped.Add(uint64(len(batch)))
 		}
 		batch = batch[:0]
 	}
-	prune := time.NewTicker(time.Hour)
+	// drain moves whatever is queued into storage without blocking, so a long
+	// prune never backs the queue up into dropped events.
+	drain := func() {
+		for {
+			select {
+			case e, ok := <-c.queue:
+				if !ok {
+					return
+				}
+				batch = append(batch, e)
+				if len(batch) >= 512 {
+					flush()
+				}
+			default:
+				flush()
+				return
+			}
+		}
+	}
+	// The first prune runs shortly after start so a frequently restarted
+	// instance still enforces its retention; later passes run hourly.
+	prune := time.NewTimer(time.Minute)
 	defer prune.Stop()
 	for {
 		select {
@@ -362,11 +382,65 @@ func (c *Collector) worker() {
 		case <-ticker.C:
 			flush()
 		case <-prune.C:
-			// Configurable time retention plus an absolute row budget.
-			_, _ = c.db.Exec("DELETE FROM queries WHERE time < ?", time.Now().UTC().Add(-c.retention).Format(time.RFC3339Nano))
-			_, _ = c.db.Exec("DELETE FROM queries WHERE id NOT IN (SELECT id FROM queries ORDER BY id DESC LIMIT ?)", c.maxRows)
+			c.prune(time.Now(), drain)
+			prune.Reset(time.Hour)
 		}
 	}
+}
+
+// persist writes one batch of raw events and their minute rollups atomically.
+func (c *Collector) persist(batch []Event) error {
+	tx, err := c.db.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare("INSERT INTO queries(time,epoch,name,type,client,source,rcode,duration_ms) VALUES(?,?,?,?,?,?,?,?)")
+	if err == nil {
+		for _, e := range batch {
+			start := e.Time.UTC()
+			if _, err = stmt.Exec(start.Format(time.RFC3339Nano), start.Unix(), e.Name, e.Type, e.Client, e.Source, e.Rcode, e.DurationMS); err != nil {
+				break
+			}
+		}
+		stmt.Close()
+	}
+	if err == nil {
+		err = writeRollups(tx, batch)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// pruneChunk bounds how many rows one prune transaction deletes, keeping each
+// write lock short enough for log flushes to interleave.
+const pruneChunk = 20_000
+
+// prune enforces the time retention and the absolute row budget on the raw
+// log, and the fixed retention on minute rollups. Row ids grow with time, so
+// both limits reduce to one id cutoff found through indexes; nothing here
+// scans or sorts the table. between runs after every chunk.
+func (c *Collector) prune(now time.Time, between func()) {
+	var byAge, byBudget sql.NullInt64
+	_ = c.db.QueryRow("SELECT id FROM queries WHERE epoch < ? ORDER BY epoch DESC, id DESC LIMIT 1",
+		now.Add(-c.retention).Unix()).Scan(&byAge)
+	_ = c.db.QueryRow("SELECT MAX(id) - ? FROM queries", c.maxRows).Scan(&byBudget)
+	cutoff := max(byAge.Int64, byBudget.Int64)
+	for cutoff > 0 {
+		result, err := c.db.Exec("DELETE FROM queries WHERE id IN (SELECT id FROM queries WHERE id <= ? ORDER BY id LIMIT ?)", cutoff, pruneChunk)
+		if err != nil {
+			break
+		}
+		if between != nil {
+			between()
+		}
+		if deleted, _ := result.RowsAffected(); deleted < pruneChunk {
+			break
+		}
+	}
+	_, _ = c.db.Exec("DELETE FROM query_minutes WHERE minute < ?", now.Add(-rollupRetention).Unix()/60)
 }
 
 func (c *Collector) Close(ctx context.Context) error {
@@ -384,4 +458,39 @@ func (c *Collector) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return errors.Join(ctx.Err(), fmt.Errorf("query log flush incomplete"))
 	}
+}
+
+// StorageStats describes the persisted query log for the settings page.
+type StorageStats struct {
+	Rows          int64      `json:"rows"`
+	Oldest        *time.Time `json:"oldest,omitempty"`
+	SizeBytes     int64      `json:"size_bytes"`
+	RetentionDays int        `json:"retention_days"`
+	MaxRows       int        `json:"max_rows"`
+	Persistent    bool       `json:"persistent"`
+}
+
+// StorageStats reports the size and age of the persisted query log. Every
+// figure comes from an index edge or the filesystem, never a table scan.
+func (c *Collector) StorageStats(ctx context.Context) StorageStats {
+	stats := StorageStats{RetentionDays: int(c.retention / (24 * time.Hour)), MaxRows: c.maxRows}
+	if c.dbRead == nil {
+		return stats
+	}
+	stats.Persistent = true
+	var first, last, oldest sql.NullInt64
+	if err := c.dbRead.QueryRowContext(ctx, "SELECT (SELECT MIN(id) FROM queries), (SELECT MAX(id) FROM queries), (SELECT MIN(epoch) FROM queries)").Scan(&first, &last, &oldest); err == nil && last.Valid {
+		// Ids are assigned densely and only ever removed from the old end.
+		stats.Rows = last.Int64 - first.Int64 + 1
+		if oldest.Valid {
+			at := time.Unix(oldest.Int64, 0).UTC()
+			stats.Oldest = &at
+		}
+	}
+	for _, suffix := range []string{"", "-wal"} {
+		if info, err := os.Stat(c.path + suffix); err == nil {
+			stats.SizeBytes += info.Size()
+		}
+	}
+	return stats
 }

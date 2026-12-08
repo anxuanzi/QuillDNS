@@ -165,7 +165,7 @@ func TestQueriesRejectsInvalidParameters(t *testing.T) {
 		"/api/v1/queries?limit=501",
 		"/api/v1/queries?since=yesterday",
 		"/api/v1/queries?sort=sideways",
-		"/api/v1/metrics/trend?window=30d",
+		"/api/v1/metrics/trend?window=90d",
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest("GET", path, nil))
@@ -200,10 +200,10 @@ func TestMetricsTrendAndTopsAndResolver(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("trend failed: %d", code)
 	}
-	if bucketSeconds, ok := body["bucket_seconds"].(float64); !ok || int(bucketSeconds) != 3600 {
+	if bucketSeconds, ok := body["bucket_seconds"].(float64); !ok || int(bucketSeconds) != 900 {
 		t.Fatalf("unexpected bucket seconds: %v", body["bucket_seconds"])
 	}
-	if points, ok := body["data"].([]any); !ok || len(points) != 24 {
+	if points, ok := body["data"].([]any); !ok || len(points) != 96 {
 		t.Fatalf("unexpected trend shape: %v", body["data"])
 	}
 	code, body = getJSON(t, handler, "/api/v1/metrics/tops?window=1h")
