@@ -98,7 +98,7 @@ const verdict = computed(() => {
         <section class="qd-card qd-rise">
           <form class="ask" @submit.prevent="run">
             <UInput
-              v-model="name" size="xl" icon="i-lucide-search-check" placeholder="grafana.internal.example.com" class="ask-name mono"
+              v-model="name" size="xl" icon="i-lucide-search-check" placeholder="app.internal.example.com" class="ask-name mono"
               aria-label="Name to look up" autofocus autocomplete="off" spellcheck="false" autocapitalize="off"
             />
             <USelect v-model="type" :items="TYPES" size="xl" class="ask-type" aria-label="Record type" />

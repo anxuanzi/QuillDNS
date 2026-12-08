@@ -6,7 +6,7 @@ import { useAutoRefresh } from '../../lib/live'
 import { useQueryParam } from '../../lib/query-state'
 import { DEFAULT_RANGE, isRange, rangeOf } from '../../lib/ranges'
 import { useRecords, useResolver, useSystem } from '../../lib/shared'
-import { formatAgo, formatCount, formatDateTime, formatInt, formatMs, formatMsShort, formatPercent, formatRate, trimDot } from '../../lib/format'
+import { formatAgo, formatClockShort, formatCount, formatDateTime, formatDay, formatInt, formatMs, formatMsShort, formatPercent, formatRate, trimDot } from '../../lib/format'
 import BarList, { type BarItem } from '../../components/BarList.vue'
 import RangePicker from '../../components/RangePicker.vue'
 import SegmentBar from '../../components/SegmentBar.vue'
@@ -41,19 +41,25 @@ const hasTraffic = computed(() => (current.value?.queries ?? 0) > 0)
 // ---- Headline numbers --------------------------------------------------------
 
 interface Delta { text?: string, direction: 'up' | 'down' | 'flat' }
+// A change is only shown against a previous period that holds enough traffic
+// to mean something. A resolver installed last week has no "previous 30 days",
+// and a sliver of data there would turn every figure into ">999%".
+const comparable = computed(() => {
+  const before = previous.value?.queries ?? 0
+  return before >= 20 && before >= (current.value?.queries ?? 0) * 0.05
+})
 /** Relative change, e.g. +12.4%. Absent when there is nothing to compare with. */
 function relative(now: number, before: number): Delta {
-  if (!(before > 0) || !previous.value?.queries) return { direction: 'flat' }
+  if (!(before > 0) || !comparable.value) return { direction: 'flat' }
   const change = (now - before) / before
   if (Math.abs(change) < 0.0005) return { text: '0%', direction: 'flat' }
   const percent = Math.abs(change * 100)
-  // Against a nearly empty previous window the exact ratio is noise.
   const text = percent > 999 ? '>999%' : (change > 0 ? '+' : '−') + (percent >= 100 ? percent.toFixed(0) : percent.toFixed(1)) + '%'
   return { text, direction: change > 0 ? 'up' : 'down' }
 }
 /** Change of a share in percentage points, e.g. +2.1 pt. */
 function points(now: number, before: number): Delta {
-  if (!previous.value?.queries || !Number.isFinite(now) || !Number.isFinite(before)) return { direction: 'flat' }
+  if (!comparable.value || !Number.isFinite(now) || !Number.isFinite(before)) return { direction: 'flat' }
   const change = (now - before) * 100
   if (Math.abs(change) < 0.05) return { text: '0 pt', direction: 'flat' }
   return { text: (change > 0 ? '+' : '−') + Math.abs(change).toFixed(1) + ' pt', direction: change > 0 ? 'up' : 'down' }
@@ -174,12 +180,13 @@ const coverage = computed(() => {
   const since = tops.value?.covered_since
   if (!since || !overview.value) return ''
   const gap = new Date(since).getTime() - new Date(overview.value.start).getTime()
-  return gap > preset.value.seconds * 1000 * 0.02 ? 'Rankings cover queries since ' + formatDateTime(since) : ''
+  return gap > preset.value.seconds * 1000 * 0.02 ? since : ''
 })
+const coverageLabel = computed(() => coverage.value ? 'since ' + formatDay(coverage.value) + ', ' + formatClockShort(coverage.value) : '')
 
 const footnote = computed(() => [
   overview.value ? preset.value.label + ': ' + formatDateTime(overview.value.start) + ' → now.' : '',
-  coverage.value ? coverage.value + ' — the query log keeps a bounded number of rows; charts and totals are complete.' : '',
+  coverage.value ? 'Rankings reach back to ' + formatDateTime(coverage.value) + ', as far as the query log is kept; charts and totals cover the whole range.' : '',
   records.value ? formatInt(records.value.data.filter(record => record.enabled).length) + ' local records are being served.' : ''
 ].filter(Boolean).join(' '))
 
@@ -315,7 +322,7 @@ const statusTone = { healthy: 'good', failing: 'bad', cooling: 'warn' }
           <div class="meter"><span :style="{ width: Math.min(100, cache.entries / Math.max(1, cache.max) * 100) + '%' }" /></div>
           <div class="cache-line dim">
             <span>{{ Number.isNaN(lifetimeHit) ? 'No lookups yet' : formatPercent(lifetimeHit) + ' hit rate since restart' }}</span>
-            <span class="num">{{ formatCount(cache.evictions) }} evicted</span>
+            <span class="num">{{ formatCount(cache.evictions) }} removed</span>
           </div>
         </footer>
       </section>
@@ -351,20 +358,22 @@ const statusTone = { healthy: 'good', failing: 'bad', cooling: 'warn' }
         </div>
       </section>
 
-      <section class="qd-card col-4 qd-rise" style="--i: 8">
+      <section class="qd-card col-4 md-half qd-rise" style="--i: 8">
         <header class="qd-card-head">
           <h2 class="qd-card-title">Top queried names</h2>
           <span v-if="tops" class="qd-card-sub">{{ formatCount(tops.unique_domains) }} distinct</span>
+          <RouterLink v-if="coverageLabel" to="/settings/storage" class="qd-chip partial" title="The query log does not reach back over the whole range. Charts and totals do.">{{ coverageLabel }}</RouterLink>
         </header>
         <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
           <div v-if="!tops" class="qd-skeleton" style="height: 250px" />
           <BarList v-else :items="domainItems" :format="formatCount" :total="tops.queries" />
         </div>
       </section>
-      <section class="qd-card col-4 qd-rise" style="--i: 9">
+      <section class="qd-card col-4 md-half qd-rise" style="--i: 9">
         <header class="qd-card-head">
           <h2 class="qd-card-title">Top clients</h2>
           <span v-if="tops" class="qd-card-sub">{{ formatCount(tops.unique_clients) }} distinct</span>
+          <RouterLink v-if="coverageLabel" to="/settings/storage" class="qd-chip partial" title="The query log does not reach back over the whole range. Charts and totals do.">{{ coverageLabel }}</RouterLink>
         </header>
         <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
           <div v-if="!tops" class="qd-skeleton" style="height: 250px" />
@@ -434,6 +443,8 @@ const statusTone = { healthy: 'good', failing: 'bad', cooling: 'warn' }
 </template>
 
 <style scoped>
+.partial { margin-left: auto; text-decoration: none; font-weight: 500; }
+.partial:hover { border-color: var(--qd-border-strong); color: var(--qd-text); }
 .alerts { display: flex; flex-direction: column; gap: 8px; position: relative; }
 .alerts:empty { display: none; }
 .alert {

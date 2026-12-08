@@ -473,12 +473,15 @@ func (c *Collector) Close(ctx context.Context) error {
 
 // StorageStats describes the persisted query log for the settings page.
 type StorageStats struct {
-	Rows          int64      `json:"rows"`
-	Oldest        *time.Time `json:"oldest,omitempty"`
-	SizeBytes     int64      `json:"size_bytes"`
-	RetentionDays int        `json:"retention_days"`
-	MaxRows       int        `json:"max_rows"`
-	Persistent    bool       `json:"persistent"`
+	Rows   int64      `json:"rows"`
+	Oldest *time.Time `json:"oldest,omitempty"`
+	// SizeBytes is the file on disk. DataBytes is the part of it that holds
+	// data: pages freed by retention stay in the file until new rows reuse them.
+	SizeBytes     int64 `json:"size_bytes"`
+	DataBytes     int64 `json:"data_bytes"`
+	RetentionDays int   `json:"retention_days"`
+	MaxRows       int   `json:"max_rows"`
+	Persistent    bool  `json:"persistent"`
 }
 
 // StorageStats reports the size and age of the persisted query log. Every
@@ -502,6 +505,10 @@ func (c *Collector) StorageStats(ctx context.Context) StorageStats {
 		if info, err := os.Stat(c.path + suffix); err == nil {
 			stats.SizeBytes += info.Size()
 		}
+	}
+	var pages, free, pageSize int64
+	if err := c.dbRead.QueryRowContext(ctx, "SELECT (SELECT page_count FROM pragma_page_count), (SELECT freelist_count FROM pragma_freelist_count), (SELECT page_size FROM pragma_page_size)").Scan(&pages, &free, &pageSize); err == nil {
+		stats.DataBytes = (pages - free) * pageSize
 	}
 	return stats
 }

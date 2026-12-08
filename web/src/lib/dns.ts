@@ -152,7 +152,10 @@ export function buildTree(records: DNSRecord[], collapsed: ReadonlySet<string>):
       }
     }
   }
-  const ordered = [...zones.values()].sort((a, b) => (a.domain === '' ? 1 : b.domain === '' ? -1 : compareNames(a.domain, b.domain)))
+  // Forward zones first, alphabetically; reverse-lookup zones after them, and
+  // names without a domain last: the order people look for things in.
+  const rank = (domain: string) => domain === '' ? 2 : /(^|\.)(in-addr|ip6)\.arpa$/.test(domain) ? 1 : 0
+  const ordered = [...zones.values()].sort((a, b) => rank(a.domain) - rank(b.domain) || compareNames(a.domain, b.domain))
   for (const zone of ordered) {
     count(zone)
     const key = 'z:' + zone.domain
@@ -176,13 +179,27 @@ export function buildTargets(records: DNSRecord[], collapsed: ReadonlySet<string
     else targets.set(record.value, [record])
   }
   const rows: TreeRow[] = []
+  const byName = (a: DNSRecord, b: DNSRecord) => compareNames(a.name, b.name) || compareTypes(a.type, b.type)
+  const emit = (list: DNSRecord[]) => {
+    for (const record of list) rows.push({ kind: 'record', key: record.id, record, depth: 1, head: trim(record.name), tail: '' })
+  }
+  // The point of this view is to see what shares a target, so those come
+  // first as groups; a target used by one record would be a header for a
+  // single row, and all of them are listed together at the end instead.
   const ordered = [...targets.entries()].sort((a, b) => b[1].length - a[1].length || compareValues(a[0], b[0]))
-  for (const [target, list] of ordered) {
+  const shared = ordered.filter(([, list]) => list.length > 1)
+  const single = ordered.filter(([, list]) => list.length === 1).map(([, list]) => list[0])
+  for (const [target, list] of shared) {
     const key = 't:' + target
-    rows.push({ kind: 'group', key, domain: target, label: target, depth: 0, records: list })
-    if (collapsed.has(key)) continue
-    for (const record of [...list].sort((a, b) => compareNames(a.name, b.name) || compareTypes(a.type, b.type))) {
-      rows.push({ kind: 'record', key: record.id, record, depth: 1, head: trim(record.name), tail: '' })
+    rows.push({ kind: 'group', key, domain: target, label: trim(target), depth: 0, records: list })
+    if (!collapsed.has(key)) emit([...list].sort(byName))
+  }
+  if (single.length) {
+    if (!shared.length) {
+      emit(single.sort(byName))
+    } else {
+      rows.push({ kind: 'group', key: 't:', domain: '', label: 'Targets used by one record', depth: 0, records: single })
+      if (!collapsed.has('t:')) emit(single.sort((a, b) => compareValues(a.value, b.value) || byName(a, b)))
     }
   }
   return rows

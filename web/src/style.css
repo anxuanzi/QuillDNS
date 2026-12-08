@@ -149,6 +149,8 @@ button:not(:disabled), [role="button"]:not([aria-disabled="true"]), [role="optio
 button:disabled { cursor: not-allowed; }
 ::selection { background: var(--qd-accent-ring); }
 :focus-visible { outline: 2px solid var(--qd-accent); outline-offset: 2px; border-radius: 4px; }
+/* An item in an open menu is already marked by its highlight. */
+[role="option"]:focus-visible, [role="menuitem"]:focus-visible, [role="menuitemcheckbox"]:focus-visible, [role="menuitemradio"]:focus-visible { outline: none; }
 
 .mono { font-family: var(--font-mono); font-size: .93em; font-feature-settings: "zero", "calt" 0; letter-spacing: -.01em; }
 .num { font-variant-numeric: tabular-nums; }
@@ -177,8 +179,12 @@ button:disabled { cursor: not-allowed; }
 .col-12 { grid-column: span 12; }
 @media (max-width: 1180px) {
   .col-3 { grid-column: span 6; }
-  .col-4, .col-5, .col-6, .col-7, .col-8 { grid-column: span 12; }
+  .col-4, .col-5, .col-7, .col-8 { grid-column: span 12; }
+  .col-4.md-half { grid-column: span 6; }
   .lg-half { grid-column: span 6; }
+}
+@media (max-width: 900px) {
+  .col-6, .col-4.md-half { grid-column: span 12; }
 }
 @media (max-width: 720px) {
   .qd-page { padding: 14px 12px 40px; gap: 12px; }

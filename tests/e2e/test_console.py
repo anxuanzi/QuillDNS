@@ -78,6 +78,21 @@ def assert_pointer(element):
     assert element.evaluate("(el) => getComputedStyle(el).cursor") == "pointer", "Interactive control needs cursor: pointer"
 
 
+def assert_menu_shows_every_option(page, trigger, expected):
+    """A select keeps its width whatever is chosen and never cuts an option short."""
+    trigger.click()
+    options = page.get_by_role("option")
+    expect(options.filter(has_text=expected).first).to_be_visible()
+    clipped = options.evaluate_all(
+        "(nodes) => nodes.filter((node) => [...node.querySelectorAll('*')].some((part) => part.scrollWidth > part.clientWidth + 1)).map((node) => node.innerText)")
+    assert not clipped, f"Menu options are truncated: {clipped}"
+    # The list sits inside the menu's padding, hence the allowance.
+    menu = page.get_by_role("listbox").bounding_box()
+    assert menu["width"] >= trigger.bounding_box()["width"] - 12, "Menu is narrower than its control"
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("listbox")).to_be_hidden()
+
+
 def query_of(page):
     return dict(pair.split("=", 1) for pair in page.url.split("?", 1)[1].split("&")) if "?" in page.url else {}
 
@@ -213,6 +228,18 @@ def test_records(page):
     expect(page.locator("table.rtable tr.record", has_text="db.prod")).to_be_visible()
 
     # Filters and grouping are part of the URL, so a view can be shared.
+    type_filter = page.get_by_label("Filter by record type")
+    wide = type_filter.bounding_box()["width"]
+    assert_menu_shows_every_option(page, type_filter, "TXT")
+    type_filter.click()
+    page.get_by_role("option", name=re.compile("^A")).first.click()
+    page.keyboard.press("Escape")
+    page.wait_for_url(re.compile(r"type=A"))
+    assert abs(type_filter.bounding_box()["width"] - wide) < 1, "The type filter changes width with its value"
+    assert_menu_shows_every_option(page, type_filter, "TXT")
+    page.get_by_role("button", name="Clear filters").click()
+    assert_menu_shows_every_option(page, page.get_by_label("Filter by status"), "Disabled")
+
     page.get_by_label("Filter records").fill("10.0.0.31")
     page.wait_for_url(re.compile(r"q=10\.0\.0\.31"))
     expect(page.locator("table.rtable tr.record")).to_have_count(2)
@@ -350,16 +377,11 @@ def test_lookup(page):
     expect(page.get_by_role("link", name="Answer this name locally")).to_be_visible()
     expect(page.locator(".history button")).to_have_count(2)
 
-    # A select keeps its width whatever is chosen, and its menu never cuts an option short.
     picker = page.get_by_label("Record type")
     narrow = picker.bounding_box()["width"]
+    assert_menu_shows_every_option(page, picker, "CNAME")
     picker.click()
-    options = page.get_by_role("option")
-    expect(options.filter(has_text="CNAME")).to_be_visible()
-    clipped = options.evaluate_all(
-        "(nodes) => nodes.filter((node) => [...node.querySelectorAll('*')].some((part) => part.scrollWidth > part.clientWidth + 1)).map((node) => node.innerText)")
-    assert not clipped, f"Menu options are truncated: {clipped}"
-    options.filter(has_text="CNAME").click()
+    page.get_by_role("option", name="CNAME").click()
     assert abs(picker.bounding_box()["width"] - narrow) < 1, "The type select changes width with its value"
 
 
@@ -371,6 +393,9 @@ def test_queries(page):
     expect(page.locator(".summary")).to_contain_text("12 queries")
     expect(page.get_by_label("Filter by answer source")).to_contain_text("Local records")
     screenshot(page, "08-query-logs.png")
+    assert_menu_shows_every_option(page, page.get_by_label("Filter by query type"), "AAAA")
+    assert_menu_shows_every_option(page, page.get_by_label("Filter by answer source"), "Upstream")
+    assert_menu_shows_every_option(page, page.get_by_label("Filter by response code"), "NXDOMAIN")
     # Removing a filter chip widens the result and updates the URL.
     page.get_by_role("button", name="Remove filter: Name contains").click()
     page.wait_for_url(lambda url: "name=" not in url)
@@ -437,6 +462,7 @@ def test_settings(page):
     # Clearing asks first, and removing "older than" leaves today's queries alone.
     before = api("GET", "/api/v1/system")["query_log"]["rows"]
     assert before >= 13, before
+    assert_menu_shows_every_option(page, page.get_by_label("Queries to remove"), "Older than 30 days")
     page.get_by_label("Queries to remove").click()
     page.get_by_role("option", name="Older than 30 days").click()
     page.get_by_role("button", name="Clear log…").click()

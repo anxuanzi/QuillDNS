@@ -17,8 +17,10 @@ export default defineConfig({
         colors: { primary: 'quill', neutral: 'slate' },
         // A menu is as wide as its control by default, which truncates options
         // whenever the selected value is shorter than they are ("A" vs "CNAME").
-        select: { slots: { content: 'min-w-fit' } },
-        selectMenu: { slots: { content: 'min-w-fit' } }
+        // They also show up to about twelve options before scrolling, so a
+        // short list such as the record types is never cut mid-item.
+        select: { slots: { content: 'min-w-fit max-h-[min(22rem,var(--reka-select-content-available-height,22rem))]' } },
+        selectMenu: { slots: { content: 'min-w-fit max-h-[min(22rem,var(--reka-combobox-content-available-height,22rem))]' } }
       }
     })
   ],

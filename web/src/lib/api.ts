@@ -157,7 +157,10 @@ export interface LogRetention { retention_days: number, max_rows: number }
 export interface QueryLogInfo extends LogRetention {
   rows: number
   oldest?: string
+  /** Size of the log file on disk, including space freed by retention and not yet reused. */
   size_bytes: number
+  /** The part of the file that holds data. */
+  data_bytes: number
   persistent: boolean
   /** "console" when saved from the settings page, "startup" when it comes from flags, environment or defaults. */
   retention_source: 'console' | 'startup'

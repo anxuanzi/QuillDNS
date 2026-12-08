@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { defineShortcuts, useToast } from '@nuxt/ui/composables'
@@ -325,10 +325,17 @@ function save(format: 'json' | 'zone' | 'hosts') {
   toast.add({ title: 'Exported ' + plural(list.length), icon: 'i-lucide-download', color: 'neutral', duration: 2500 })
 }
 
-defineShortcuts({
-  n: () => create(),
-  escape: () => { if (selected.value.size && !editorOpen.value && !bulkDialog.value) selected.value = new Set() }
-})
+defineShortcuts({ n: () => create() })
+// Escape clears the selection, but only when nothing else is open: a menu,
+// dialog or panel owns the key first. A registered shortcut would cancel the
+// event and leave those unable to close.
+function onEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || !selected.value.size) return
+  if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]')) return
+  selected.value = new Set()
+}
+onMounted(() => window.addEventListener('keydown', onEscape))
+onUnmounted(() => window.removeEventListener('keydown', onEscape))
 const rowClick = (event: MouseEvent, record: DNSRecord) => {
   // Text selection and controls inside the row keep their own behaviour.
   if ((event.target as HTMLElement).closest('button, a, input, [role="menuitem"]') || window.getSelection()?.toString()) return
@@ -372,7 +379,7 @@ const rowClick = (event: MouseEvent, record: DNSRecord) => {
       </div>
       <UTooltip v-if="group !== 'flat'" :text="allCollapsed ? 'Expand all groups' : 'Collapse all groups'">
         <UButton
-          color="neutral" variant="outline" :icon="allCollapsed ? 'i-lucide-unfold-vertical' : 'i-lucide-fold-vertical'"
+          color="neutral" variant="outline" :icon="allCollapsed ? 'i-lucide-unfold-vertical' : 'i-lucide-fold-vertical'" class="fold-all"
           :aria-label="allCollapsed ? 'Expand all groups' : 'Collapse all groups'" @click="toggleAll"
         />
       </UTooltip>
@@ -442,15 +449,15 @@ const rowClick = (event: MouseEvent, record: DNSRecord) => {
                 <div class="group-cell" :style="{ paddingLeft: row.depth * 20 + 'px' }">
                   <button type="button" class="group-toggle" :aria-expanded="!effectiveCollapsed.has(row.key)" @click="toggleGroup(row.key)">
                     <UIcon name="i-lucide-chevron-down" class="chevron" />
-                    <UIcon v-if="row.depth === 0" :name="group === 'target' ? 'i-lucide-crosshair' : row.domain ? 'i-lucide-globe' : 'i-lucide-tag'" class="group-icon" />
+                    <UIcon v-if="row.depth === 0" :name="group === 'target' ? (row.domain ? 'i-lucide-crosshair' : 'i-lucide-list') : row.domain ? 'i-lucide-globe' : 'i-lucide-tag'" class="group-icon" />
                     <span class="group-name" :class="{ mono: !!row.domain }">{{ row.label }}<span v-if="row.depth > 0 && group === 'zone'" class="tail">.{{ row.domain.slice(row.label.length + 1) }}</span></span>
                   </button>
                   <span class="group-count num">{{ row.records.length }}</span>
                   <span class="group-types">{{ groupTypes(row) }}</span>
                   <span class="group-actions">
-                    <UButton v-if="group === 'target' && row.records.some(record => ['A', 'AAAA', 'CNAME', 'PTR'].includes(record.type))" size="xs" color="neutral" variant="ghost" icon="i-lucide-replace" @click="retargetGroup(row)">Retarget</UButton>
+                    <UButton v-if="group === 'target' && row.domain && row.records.some(record => ['A', 'AAAA', 'CNAME', 'PTR'].includes(record.type))" size="xs" color="neutral" variant="ghost" icon="i-lucide-replace" @click="retargetGroup(row)">Retarget</UButton>
                     <UButton v-if="group === 'zone' && row.domain" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" @click="create({ name: '.' + row.domain })">Add here</UButton>
-                    <CopyButton :text="row.domain || row.label" />
+                    <CopyButton v-if="row.domain" :text="row.domain" />
                   </span>
                 </div>
               </td>
@@ -687,7 +694,7 @@ tbody tr.group.top:first-child td { border-top: 0; }
   .show-sm { display: inline-flex; }
   .spacer { display: none; }
   .search { max-width: none; flex-basis: 100%; }
-  .toolbar :deep(.type-filter), .toolbar :deep(.status-filter) { flex: 1; width: auto; }
+  .toolbar :deep(.type-filter), .toolbar :deep(.status-filter) { flex: 1; width: auto; min-width: 0; }
 }
 @media (max-width: 720px) {
   /* Narrow screens get two-line rows instead of a squeezed table: the name on
@@ -712,5 +719,11 @@ tbody tr.group.top:first-child td { border-top: 0; }
   .group-cell { padding-left: calc(var(--depth, 0) * 12px) !important; }
   .record { padding-left: calc(12px + var(--depth, 0) * 12px) !important; }
   .segmented span { display: none; }
+}
+@media (max-width: 520px) {
+  /* The filters need the row; groups still fold one by one. */
+  .fold-all { display: none; }
+  .toolbar { gap: 6px; }
+  .segmented button { padding-inline: 7px; }
 }
 </style>

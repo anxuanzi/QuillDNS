@@ -147,7 +147,10 @@ const retentionProblem = computed(() => {
   return ''
 })
 // Measured on this log when it holds enough rows to be representative.
-const bytesPerRow = computed(() => log.value && log.value.rows >= 10_000 ? log.value.size_bytes / log.value.rows : 210)
+// The file keeps pages freed by retention for reuse, so the size on disk says
+// little about what a row costs; the pages actually in use do.
+const bytesPerRow = computed(() => log.value && log.value.rows >= 10_000 && log.value.data_bytes ? log.value.data_bytes / log.value.rows : 210)
+const freeBytes = computed(() => log.value ? Math.max(0, log.value.size_bytes - log.value.data_bytes) : 0)
 // Lowering a limit removes what is beyond it as soon as it is saved.
 const retentionRemoves = computed(() => {
   const info = log.value
@@ -298,7 +301,7 @@ async function signOut() {
               <div class="tile"><span class="qd-label">Entries</span><strong class="num">{{ formatInt(stats?.entries) }}</strong><span class="dim">of {{ formatCount(stats?.max) }} slots</span></div>
               <div class="tile"><span class="qd-label">Hit rate</span><strong class="num">{{ Number.isNaN(hitRate) ? '—' : formatPercent(hitRate) }}</strong><span class="dim">since restart</span></div>
               <div class="tile"><span class="qd-label">Hits</span><strong class="num">{{ formatCount(stats?.hits) }}</strong><span class="dim">{{ formatCount(stats?.misses) }} misses</span></div>
-              <div class="tile"><span class="qd-label">Evictions</span><strong class="num">{{ formatCount(stats?.evictions) }}</strong><span class="dim">dropped to make room</span></div>
+              <div class="tile"><span class="qd-label">Removed</span><strong class="num">{{ formatCount(stats?.evictions) }}</strong><span class="dim">expired, flushed or evicted</span></div>
             </div>
             <footer class="save-bar">
               <span class="muted">Flush after changing a record on an upstream server that clients must see right away.</span>
@@ -352,7 +355,10 @@ async function signOut() {
             </div>
             <dl class="props">
               <div><dt>Oldest query kept</dt><dd>{{ log?.oldest ? formatDateTime(log.oldest) + ' (' + formatAgo(log.oldest) + ')' : 'none yet' }}</dd></div>
-              <div><dt>Size on disk</dt><dd class="num">{{ formatBytes(log?.size_bytes ?? 0) }}</dd></div>
+              <div>
+                <dt>Size on disk</dt>
+                <dd><span class="num">{{ formatBytes(log?.size_bytes ?? 0) }}</span><span v-if="log && freeBytes > log.size_bytes * 0.2 && freeBytes > 8_000_000" class="muted">of which {{ formatBytes(freeBytes) }} is free space that new queries reuse</span></dd>
+              </div>
               <div><dt>Data directory</dt><dd class="mono">{{ system?.runtime.data_path }}</dd></div>
             </dl>
             <footer v-if="coverage" class="qd-card-foot">

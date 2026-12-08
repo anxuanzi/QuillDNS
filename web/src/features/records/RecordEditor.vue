@@ -61,6 +61,16 @@ watch(open, async value => {
   }
 }, { immediate: true })
 
+// A new record starts in the name field. An existing one is opened to be read
+// first, so focus goes to the form itself: Tab then reaches the first field,
+// and the close button does not sit highlighted next to the title.
+const formElement = ref<HTMLFormElement>()
+function placeFocus(event: Event) {
+  event.preventDefault()
+  if (props.record) formElement.value?.focus()
+  else nameInput.value?.inputRef?.focus()
+}
+
 const isTarget = computed(() => ['CNAME', 'MX', 'SRV', 'PTR'].includes(form.type))
 const valueLabel = computed(() => ({
   A: 'IPv4 address', AAAA: 'IPv6 address', CNAME: 'Target hostname', TXT: 'Text', MX: 'Mail server',
@@ -158,9 +168,10 @@ async function remove() {
     v-model:open="open" :title="record ? 'Edit record' : 'Add DNS record'"
     :description="record ? trim(record.name) : 'Answer a name locally instead of asking the upstream resolvers.'"
     :ui="{ content: 'max-w-lg', body: 'p-0 sm:p-0', footer: 'justify-between' }"
+    :content="{ onOpenAutoFocus: placeFocus }"
   >
     <template #body>
-      <form id="record-form" class="form" novalidate @submit.prevent="save(false)">
+      <form id="record-form" ref="formElement" class="form" tabindex="-1" novalidate @submit.prevent="save(false)">
         <Transition name="fade">
           <div v-if="serverError" class="server-error" role="alert">
             <UIcon name="i-lucide-circle-alert" /><span>{{ serverError }}</span>
@@ -178,7 +189,7 @@ async function remove() {
           <p class="help">{{ TYPE_HELP[form.type] }}</p>
         </div>
 
-        <UFormField label="Name" :error="shown.name" help="The full hostname, for example grafana.internal.example.com" required>
+        <UFormField label="Name" :error="shown.name" help="The full hostname, for example app.internal.example.com" required>
           <UInput ref="nameInput" v-model="form.name" placeholder="service.internal.example.com" class="w-full mono" autocomplete="off" spellcheck="false" autocapitalize="off" />
         </UFormField>
 
@@ -247,6 +258,7 @@ async function remove() {
 </template>
 
 <style scoped>
+.form:focus { outline: none; }
 .form { display: flex; flex-direction: column; gap: 18px; padding: 20px 24px 28px; }
 .field { display: flex; flex-direction: column; gap: 8px; }
 .types { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; padding: 3px; border-radius: 10px; background: var(--qd-hover); border: 1px solid var(--qd-border); }

@@ -29,6 +29,7 @@ The test sends real UDP DNS queries into the resolver, waits for the per-minute 
 - every page answers on its own URL (the server must not redirect deep links), and filters, grouping, time range and open dialogs survive a reload;
 - charts render inside their cards on desktop and mobile, and the crosshair tooltip lists every series;
 - no page overflows horizontally at 390px;
+- every select keeps its width whatever is chosen, and its menu shows each option in full and closes on Escape;
 - buttons, switches and menu items show a pointer cursor; save buttons do not spin at rest and recover after a rejected save;
 - the browser reports no uncaught errors or console errors, and requests nothing outside the QuillDNS origin (icons and fonts are bundled).
 

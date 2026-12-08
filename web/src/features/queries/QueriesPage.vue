@@ -351,7 +351,11 @@ tr.fresh { animation: qd-flash 1.6s ease-out both; }
 @media (max-width: 900px) {
   .search { max-width: none; flex-basis: 100%; }
   .toolbar :deep(.pick), .toolbar :deep(.pick.wide) { flex: 1; width: auto; min-width: 0; }
-  .hide-sm { display: none; }
+  .hide-sm, .summary :deep(.hide-sm) { display: none; }
+}
+@media (max-width: 520px) {
+  /* Three filters do not fit side by side: two on a row, the third below. */
+  .toolbar :deep(.pick), .toolbar :deep(.pick.wide) { flex: 0 1 calc(50% - 4px); }
 }
 @media (max-width: 720px) {
   /* Two-line rows on narrow screens: time, name and response on top; type,
