@@ -5,7 +5,7 @@ on:
     tags: ['v*']
   pull_request:
 
-# Only the newest main commit is eligible to publish the mutable edge tag.
+# Only the newest main commit is eligible to publish the moving main and edge tags.
 # Each versioned tag has its own independent validation and publishing run.
 concurrency:
   group: quilldns-ci-${{ github.ref }}
@@ -117,6 +117,7 @@ jobs:
       # One version string names the build everywhere: it is stamped into the
       # binary, shown in the console and published as an image tag. Releases
       # are their tag (v1.2.3); every other build is <branch>-<7-char commit>.
+      # A branch build also moves the tag named after its branch.
       - name: Compute build version
         id: version
         env:
@@ -125,11 +126,14 @@ jobs:
         run: |
           if [ "$REF_TYPE" = tag ]; then
             version="$REF_NAME"
+            # Unused for releases (the branch tag is disabled below), but never empty.
+            branch="$REF_NAME"
           else
             branch="$(printf '%s' "$REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
             version="${branch}-${GITHUB_SHA::7}"
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
           echo "Build version: $version" >> "$GITHUB_STEP_SUMMARY"
       - name: Extract image tags and labels
         id: meta
@@ -138,9 +142,9 @@ jobs:
           images: ghcr.io/anxuanzi/quilldns
           flavor: latest=false
           tags: |
-            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.version.outputs.value }},enable=${{ github.ref_type == 'branch' }}
-            type=sha,prefix=sha-,format=long
+            type=raw,value=${{ steps.version.outputs.branch }},enable=${{ github.ref_type == 'branch' }}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}

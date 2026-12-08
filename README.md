@@ -210,7 +210,7 @@ The image also accepts the optional `QUILLDNS_OIDC_*` authentication variables. 
 
 ## Automated Docker images
 
-The [CI workflow](https://github.com/anxuanzi/QuillDNS/actions/workflows/ci.yml) tests the Go resolver, Vue UI in Chrome, and the container before publishing a multi-architecture image to **[GHCR](https://github.com/anxuanzi/QuillDNS/pkgs/container/quilldns)**. `main` publishes `:edge` and an immutable tag per commit such as `:main-21afb32`, which is also the version the console reports; `vX.Y.Z` tags publish semver tags and, for stable releases, `:latest`. Full details are in [the deployment guide](deploy/README.md).
+The [CI workflow](https://github.com/anxuanzi/QuillDNS/actions/workflows/ci.yml) tests the Go resolver, Vue UI in Chrome, and the container before publishing a multi-architecture image to **[GHCR](https://github.com/anxuanzi/QuillDNS/pkgs/container/quilldns)**. `main` publishes an immutable tag per commit such as `:main-21afb32`, which is also the version the console reports, and moves `:main` and `:edge` to it; `vX.Y.Z` tags publish semver tags and, for stable releases, `:latest`. Full details are in [the deployment guide](deploy/README.md).
 
 ## Configuration & security
 
