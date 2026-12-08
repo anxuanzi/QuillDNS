@@ -1,6 +1,6 @@
 # DNS testing and quality gates
 
-Go unit tests verify record normalization, persistent snapshots, response source selection, cache behavior, access policies, API validation, OIDC middleware and SQLite query history.
+Go unit tests verify record normalization, persistent snapshots, atomic batch changes, response source selection, cache behavior (EDNS, negative answers, truncation), access policies, API validation, OIDC middleware, SQLite query history, per-minute statistics and deep-link serving of the embedded console.
 
 The UDP/TCP integration test starts real DNS listeners and a controlled upstream on ephemeral loopback ports. It checks actual DNS packets for local A, local TXT, type-specific fallback and cached public answers.
 
