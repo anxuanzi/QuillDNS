@@ -1,6 +1,6 @@
 # Web management application
 
-Vue 3 + TypeScript SPA compiled by Vite and styled with Nuxt UI v4. Pinia owns small application/UI state; Pinia Colada manages server-state queries and invalidation. No React or Nuxt runtime.
+Vue 3 + TypeScript SPA compiled by Vite and styled with Nuxt UI v4. Pinia Colada manages server-state queries and invalidation. No React or Nuxt runtime. Everything — code, icons, fonts — is compiled into the bundle and embedded in the Go binary, so the console works on networks without internet access and never calls a third party.
 
 ## Development
 1. `bun install --frozen-lockfile`
@@ -10,13 +10,35 @@ Vue 3 + TypeScript SPA compiled by Vite and styled with Nuxt UI v4. Pinia owns s
 
 The committed `webassets/dist/index.html` is a deliberate development placeholder. A release must build the frontend before compiling Go.
 
-## Boundaries
-`src/features/records` owns DNS record views, `src/features/overview` owns operational views, and `src/lib` owns HTTP transport helpers. Never store a second authoritative copy of records in Pinia; queries are managed by Pinia Colada.
+## Pages and URLs
 
-## Color modes and performance views
+Every page has its own path, and every filter lives in the query string. Reloading, bookmarking or pasting a link restores exactly what was on screen.
 
-QuillDNS defaults to a light theme and provides a dark-mode button in the header. The preference is retained locally in the browser; no external theme or settings service is required. Both modes use the same design tokens in `src/style.css`.
+| Path | Page | State kept in the URL |
+|:--|:--|:--|
+| `/` | Overview dashboard | `range` |
+| `/records` | DNS records | `q`, `type`, `status`, `group`, `sort`, `dir`, `usage`, plus `new=1`, `edit=<id>`, `import=1` to open a dialog |
+| `/queries` | Query log | `q`, `name`, `client`, `type`, `source`, `rcode`, `range` or `from`/`to`, `sort`, `cursor`, `limit` |
+| `/lookup` | Test a lookup | `name`, `type` (opening the link runs the lookup) |
+| `/settings/:section` | Settings | the section: `upstreams`, `cache`, `access`, `storage`, `about` |
 
-The overview plots **actual** five-minute query-volume and processing-time samples from the Go API using the native Vue Charts (`vue-chrts`) AreaChart and LineChart components powered by Unovis. Mean, rolling p95/p99, per-source latencies and DNS lookup processing time are labeled with their measurement scopes. Empty periods are represented by zero-query buckets rather than invented values.
+`src/lib/query-state.ts` provides the refs that read and write these parameters. The Go server answers any non-file path with the app shell (`webassets/assets.go`), so deep links work on a cold load.
 
-Record and upstream save buttons use local async `try/finally` state (not a nested mutation-status ref) and recover correctly from server errors. Browser acceptance tests verify the idle, successful, and rejected-save states.
+## Layout of the source
+
+- `src/App.vue` — the shell: sidebar with live resolver health, top bar, command palette (`Ctrl/⌘ K`), shared auto-refresh control, theme toggle.
+- `src/router.ts` — the route table.
+- `src/features/*` — one directory per page. Never keep a second authoritative copy of server data; queries belong to Pinia Colada.
+- `src/components` — shared pieces: `TimeChart`, `Sparkline`, `StatCard`, `BarList`, `SegmentBar`, `RangePicker`, badges.
+- `src/lib` — the typed API client, DNS name helpers (zone grouping, import/export formats), formatting, URL state, live refresh.
+- `src/style.css` — the design tokens. Pages use the `--qd-*` roles; Nuxt UI's `--ui-*` variables are mapped onto the same roles, so library controls and hand-written markup always agree. Light and dark are two sets of values for the same tokens.
+
+## Charts
+
+Charts are small hand-written SVG components (`src/components/TimeChart.vue`), not a chart library: stacked areas, lines and stacked columns over a shared time axis, with a legend that toggles series and a crosshair tooltip that reads every series at the hovered moment. Series colours are fixed per meaning (`--qd-local`, `--qd-cache`, `--qd-upstream`, the latency ramp) and were checked for colour-vision separation in both themes; status colours are reserved for state and always accompany an icon or label.
+
+The dashboard plots only what the API measured. The newest bucket is still filling, so traffic is drawn as a rate over the time actually elapsed instead of diving toward zero; buckets with no queries leave a gap in latency lines rather than an invented value.
+
+## Motion
+
+Page changes, list reordering, bar widths and headline numbers animate briefly (150–450 ms) to show what changed. All motion is disabled under `prefers-reduced-motion`.

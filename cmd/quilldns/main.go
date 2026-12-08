@@ -56,18 +56,28 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
-	logsPath := filepath.Join(filepath.Dir(data), "queries.sqlite")
-	telemetry, err := observability.Open(logsPath, 2000, cfg.LogRetentionDays, cfg.LogMaxRows)
-	if err != nil {
-		slog.Error("open telemetry", "error", err)
-		os.Exit(1)
-	}
 	resolverSettings, err := settings.Open(data)
 	if err != nil {
 		slog.Error("open settings", "error", err)
 		os.Exit(1)
 	}
 	defer resolverSettings.Close()
+	// A query-log retention saved from the console outlives restarts and takes
+	// precedence over the flags and environment the process was started with.
+	startupRetention := settings.LogRetention{Days: cfg.LogRetentionDays, MaxRows: cfg.LogMaxRows}
+	retention := startupRetention
+	if saved, found, err := resolverSettings.LogRetention(); err != nil {
+		slog.Error("read saved log retention", "error", err)
+		os.Exit(1)
+	} else if found {
+		retention = saved
+	}
+	logsPath := filepath.Join(filepath.Dir(data), "queries.sqlite")
+	telemetry, err := observability.Open(logsPath, 2000, retention.Days, retention.MaxRows)
+	if err != nil {
+		slog.Error("open telemetry", "error", err)
+		os.Exit(1)
+	}
 	addresses, err := resolverSettings.Upstreams(strings.Split(upstream, ","))
 	if err != nil {
 		slog.Error("invalid persisted upstream configuration", "error", err)
@@ -90,7 +100,18 @@ func main() {
 	go func() { errch <- udp.ListenAndServe() }()
 	go func() { errch <- tcp.ListenAndServe() }()
 
-	api := (&httpapi.API{Records: store, DNS: server, Telemetry: telemetry, Settings: resolverSettings}).Handler()
+	authMode := "local"
+	if os.Getenv("QUILLDNS_OIDC_ISSUER") != "" {
+		authMode = "oidc"
+	}
+	networks := strings.Split(allowed, ",")
+	for i := range networks {
+		networks[i] = strings.TrimSpace(networks[i])
+	}
+	api := (&httpapi.API{Records: store, DNS: server, Telemetry: telemetry, Settings: resolverSettings, Runtime: httpapi.Runtime{
+		DNSListen: dnsListen, HTTPListen: listen, AllowNetworks: networks, DataPath: data, AuthMode: authMode,
+		LogRetention: startupRetention,
+	}}).Handler()
 	var oidcManager *auth.Manager
 	oidcSettings := auth.Config{
 		Issuer:        os.Getenv("QUILLDNS_OIDC_ISSUER"),

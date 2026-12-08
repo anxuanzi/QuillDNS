@@ -30,9 +30,11 @@ func persistFlushes(t *testing.T, path string, events []Event) *Collector {
 	return reopened
 }
 
+// seedEvents returns count events ending at base, oldest first, the order a
+// resolver logs them in. Event i is i seconds old.
 func seedEvents(count int, base time.Time) []Event {
 	events := make([]Event, 0, count)
-	for i := range count {
+	for i := count - 1; i >= 0; i-- {
 		source := "local"
 		if i%3 == 1 {
 			source = "cache"
@@ -255,7 +257,7 @@ func TestTrendWindowsShapeBuckets(t *testing.T) {
 		c.Record(Event{Time: base.Add(-time.Duration(i) * time.Minute), Source: "local", Rcode: "NOERROR"})
 	}
 	ctx := context.Background()
-	for window, want := range map[string]int{"1h": 12, "24h": 24, "7d": 28} {
+	for window, want := range map[string]int{"1h": 60, "6h": 72, "24h": 96, "7d": 84, "30d": 120} {
 		points, err := c.Trend(ctx, base, window)
 		if err != nil {
 			t.Fatalf("%s: %v", window, err)
@@ -271,10 +273,10 @@ func TestTrendWindowsShapeBuckets(t *testing.T) {
 			t.Fatalf("%s: expected 5 recorded queries in window, got %d", window, total)
 		}
 	}
-	if _, err := c.Trend(ctx, base, "30d"); err == nil {
+	if _, err := c.Trend(ctx, base, "90d"); err == nil {
 		t.Fatal("unknown trend window accepted")
 	}
-	if TrendBucketSeconds("24h") != 3600 || TrendBucketSeconds("1h") != 300 {
+	if TrendBucketSeconds("24h") != 900 || TrendBucketSeconds("1h") != 60 {
 		t.Fatal("unexpected bucket widths")
 	}
 }

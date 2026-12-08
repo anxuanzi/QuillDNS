@@ -60,7 +60,7 @@ With no OIDC configuration, management binds only to loopback, and the DNS liste
 - TXT/MX/SRV and other common local records are supported, but wildcard records, HTTPS/SVCB/CAA and complete zone-authoritative behavior are not complete.
 - Client access restrictions exist, but sustained-abuse rate limiting and realistic load testing are pending.
 - OIDC is implemented but needs identity-provider integration tests, refresh/session lifecycle review, and security audit before broad exposure.
-- Query history persists with bounded event queues, configurable retention (time and row budget), server-side keyset pagination, filtering, rankings, and an optional Prometheus endpoint; privacy controls for query-name logging are outstanding.
+- Query history persists with bounded event queues, retention that is configurable at startup and from the console (time and row limit), purge on demand, server-side keyset pagination, filtering, rankings, and an optional Prometheus endpoint; privacy controls for query-name logging are outstanding.
 - Cross-platform AMD64/ARM64 images and browser-based end-to-end tests run in CI; stable versioned release artifacts and reproducible release builds remain outstanding.
 - Automated race-enabled tests and builds are necessary, but do not constitute proof of production readiness.
 

@@ -54,7 +54,19 @@ An embedded Vue 3 SPA, SQLite storage, optional OIDC login, and no external runt
 </table>
 
 ## A Glance of QuillDNS
-<img width="1736" height="1124" alt="QuillDNS" src="https://github.com/user-attachments/assets/3acaefbf-2b1b-424c-aa88-b8aa796bf6a5" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png" />
+  <img alt="QuillDNS overview dashboard: query volume, response time, cache hit rate and failure rate, traffic by answer source, latency percentiles, errors, top names and clients" src="docs/screenshots/overview-light.png" />
+</picture>
+
+<table>
+<tr>
+<td width="50%"><img alt="DNS records grouped by zone and sub-domain, with per-record query counts" src="docs/screenshots/records.png" /></td>
+<td width="50%"><img alt="Query log filtered to errors in the last 24 hours" src="docs/screenshots/queries.png" /></td>
+</tr>
+</table>
+
+<sub>Screenshots show generated demo data.</sub>
 
 
 ## Quick start
@@ -168,11 +180,13 @@ A Vue 3 + Nuxt UI single-page application, built with **Vite and Bun** and embed
 
 | Area | What you can do |
 |:--|:--|
-| **Overview** | Inspect resolver activity, local/cache/upstream responses, latency, top domains and clients, and cache & upstream health |
-| **DNS Records** | Search, add, edit, enable/disable, and remove local records |
-| **Query Logs** | Search and filter server-side across the full retained history (name, client, source, response code, type, time window), page through it, and export CSV |
-| **Settings** | Manage DNS upstreams and inspect authentication settings |
-| **DNS Lookup** | Test DNS resolution from the management UI |
+| **Overview** `/` | For the last hour up to 30 days: query volume, p50/p95/p99 response time, cache hit rate and failure rate with their change against the previous period; traffic by answer source; errors over time; top names, clients and failing lookups; upstream and cache health |
+| **DNS Records** `/records` | Records grouped by zone and sub-domain, by target, or as a flat sortable list; search and filters; per-record usage and "unused" detection; bulk enable/disable/TTL/retarget/delete; import from hosts or zone files; export |
+| **Query Logs** `/queries` | Search and filter server-side across the retained history (name, client, source, response code, type, time range), page through it, and export CSV |
+| **Lookup** `/lookup` | Ask the resolver a question and see whether a local record, the cache or an upstream answered |
+| **Settings** `/settings` | Manage upstream resolvers, flush the cache, and inspect access, storage and version details |
+
+Every page has its own URL and keeps its filters in the query string, so any view — "errors from 10.0.0.7 in the last 7 days" — can be bookmarked or pasted to a colleague. `Ctrl/⌘ K` opens a command palette that jumps to pages, actions and records. Icons and fonts are bundled; the console makes no requests outside its own origin.
 
 **Actual interface captures:** the [CI workflow](https://github.com/anxuanzi/QuillDNS/actions/workflows/ci.yml) invokes real Chromium tests against the compiled Go binary and uploads desktop/mobile screenshots. These are real captures, not generated mockups. Open a successful CI run's `browser / chromium` job and download its `quilldns-ui-screenshots` artifact.
 
@@ -187,8 +201,10 @@ The Go server now supports `QUILLDNS_*` environment variables for containerized 
 | `QUILLDNS_HTTP_LISTEN` | `127.0.0.1:8080` | Embedded management UI + API |
 | `QUILLDNS_ALLOW_NETWORKS` | `127.0.0.0/8,::1/128` | Permitted DNS client subnets |
 | `QUILLDNS_UPSTREAMS` | `1.1.1.1:53,8.8.8.8:53` | Comma-separated fallback resolvers |
-| `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep persisted query history (1–365) |
-| `QUILLDNS_LOG_MAX_ROWS` | `100000` | Cap on persisted query-history rows (1,000–5,000,000) |
+| `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep logged queries before they are removed automatically (1–365) |
+| `QUILLDNS_LOG_MAX_ROWS` | `5000000` | Safety limit on logged rows, about 1 GB on disk (1,000–50,000,000) |
+
+Logged queries are kept for 7 days and then removed automatically. Both limits can be changed without a restart under **Settings → Query log storage**, where the log can also be cleared on demand; a retention saved there takes precedence over these variables.
 
 The image also accepts the optional `QUILLDNS_OIDC_*` authentication variables. Copy [the Docker Compose environment example](deploy/.env.example) to customize an installation. Run `cd deploy && docker compose up -d` from a cloned repository, or keep a downloaded `compose.yaml` alongside your `.env` file.
 

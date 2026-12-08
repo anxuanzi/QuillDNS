@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/anxuanzi/QuillDNS/internal/config"
 	_ "modernc.org/sqlite"
 )
 
@@ -87,5 +88,65 @@ func (s *Store) SaveUpstreams(addresses []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err = s.db.Exec("INSERT INTO resolver_settings(key,value) VALUES('upstreams',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(encoded))
+	return err
+}
+
+// LogRetention is how long, and how many rows of, raw query history is kept.
+type LogRetention struct {
+	Days    int `json:"retention_days"`
+	MaxRows int `json:"max_rows"`
+}
+
+// ValidateLogRetention applies the same bounds as the startup configuration.
+func ValidateLogRetention(r LogRetention) error {
+	if r.Days < config.MinLogRetentionDays || r.Days > config.MaxLogRetentionDays {
+		return fmt.Errorf("retention must be between %d and %d days", config.MinLogRetentionDays, config.MaxLogRetentionDays)
+	}
+	if r.MaxRows < config.MinLogMaxRows || r.MaxRows > config.MaxLogMaxRows {
+		return fmt.Errorf("row limit must be between %d and %d rows", config.MinLogMaxRows, config.MaxLogMaxRows)
+	}
+	return nil
+}
+
+// LogRetention returns the retention saved from the console. found is false
+// when none was saved, or the saved one is no longer valid, and the startup
+// configuration applies.
+func (s *Store) LogRetention() (retention LogRetention, found bool, err error) {
+	var encoded string
+	err = s.db.QueryRow("SELECT value FROM resolver_settings WHERE key='log_retention'").Scan(&encoded)
+	if err == sql.ErrNoRows {
+		return LogRetention{}, false, nil
+	}
+	if err != nil {
+		return LogRetention{}, false, err
+	}
+	if json.Unmarshal([]byte(encoded), &retention) != nil || ValidateLogRetention(retention) != nil {
+		return LogRetention{}, false, nil
+	}
+	return retention, true, nil
+}
+
+// SaveLogRetention persists a retention that then takes precedence over the
+// startup configuration.
+func (s *Store) SaveLogRetention(r LogRetention) error {
+	if err := ValidateLogRetention(r); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err = s.db.Exec("INSERT INTO resolver_settings(key,value) VALUES('log_retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(encoded))
+	return err
+}
+
+// ClearLogRetention forgets the saved retention so the startup configuration
+// applies again.
+func (s *Store) ClearLogRetention() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec("DELETE FROM resolver_settings WHERE key='log_retention'")
 	return err
 }

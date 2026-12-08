@@ -114,12 +114,12 @@ func TestQueryLogRetentionDefaultsAndBounds(t *testing.T) {
 	}
 	got, err = Parse(nil, env(map[string]string{
 		"QUILLDNS_LOG_RETENTION_DAYS": "365",
-		"QUILLDNS_LOG_MAX_ROWS":       "5000000",
+		"QUILLDNS_LOG_MAX_ROWS":       "50000000",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.LogRetentionDays != 365 || got.LogMaxRows != 5000000 {
+	if got.LogRetentionDays != 365 || got.LogMaxRows != 50000000 {
 		t.Fatalf("retention env not respected: %+v", got)
 	}
 	for _, testCase := range []struct {
@@ -131,7 +131,7 @@ func TestQueryLogRetentionDefaultsAndBounds(t *testing.T) {
 		{"retention too long", map[string]string{"QUILLDNS_LOG_RETENTION_DAYS": "366"}, nil},
 		{"retention not a number", map[string]string{"QUILLDNS_LOG_RETENTION_DAYS": "soon"}, nil},
 		{"rows too small", map[string]string{"QUILLDNS_LOG_MAX_ROWS": "10"}, nil},
-		{"rows too large", map[string]string{"QUILLDNS_LOG_MAX_ROWS": "6000000"}, nil},
+		{"rows too large", map[string]string{"QUILLDNS_LOG_MAX_ROWS": "50000001"}, nil},
 		{"rows via flag", nil, []string{"-log-max-rows", "0"}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

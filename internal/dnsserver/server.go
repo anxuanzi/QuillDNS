@@ -134,6 +134,68 @@ func (s *Server) permitted(addr net.Addr) bool {
 func key(q dns.Question) string {
 	return strings.ToLower(dns.Fqdn(q.Name)) + "|" + dns.TypeToString[q.Qtype] + "|" + dns.ClassToString[q.Qclass]
 }
+
+// maxPositiveTTL and maxNegativeTTL cap how long an upstream answer is reused.
+// Negative answers expire sooner so a newly published public name appears
+// quickly.
+const (
+	maxPositiveTTL = 300
+	maxNegativeTTL = 60
+)
+
+// cacheable reports whether a query may be answered from, and may populate,
+// the shared response cache. Plain EDNS(0) queries — what Go, systemd-resolved
+// and most modern stub resolvers send — are cacheable: the OPT record is
+// per-hop and is rebuilt for every client. Queries that ask for DNSSEC
+// records, carry EDNS options such as client subnet, or set CD/AD get
+// answers whose content depends on those signals and are always forwarded.
+func cacheable(req *dns.Msg) bool {
+	if req.CheckingDisabled || req.AuthenticatedData {
+		return false
+	}
+	opt := req.IsEdns0()
+	return opt == nil || (!opt.Do() && len(opt.Option) == 0 && opt.Version() == 0)
+}
+
+// withoutOPT drops the per-hop EDNS pseudo-record from an additional section.
+func withoutOPT(extra []dns.RR) []dns.RR {
+	out := extra[:0:0]
+	for _, rr := range extra {
+		if rr.Header().Rrtype != dns.TypeOPT {
+			out = append(out, rr)
+		}
+	}
+	return out
+}
+
+// cacheTTL returns how long an upstream response may be cached, in seconds;
+// zero means do not cache. Positive answers live for their shortest record
+// TTL. NXDOMAIN and empty NOERROR answers are cached per RFC 2308 using the
+// SOA from the authority section, and are not cached without one.
+func cacheTTL(r *dns.Msg) uint32 {
+	if r.Truncated {
+		return 0
+	}
+	if r.Rcode == dns.RcodeSuccess && len(r.Answer) > 0 {
+		ttl := uint32(maxPositiveTTL)
+		for _, section := range [][]dns.RR{r.Answer, r.Ns, r.Extra} {
+			for _, rr := range section {
+				if h := rr.Header(); h.Rrtype != dns.TypeOPT && h.Ttl < ttl {
+					ttl = h.Ttl
+				}
+			}
+		}
+		return ttl
+	}
+	if r.Rcode == dns.RcodeNameError || r.Rcode == dns.RcodeSuccess {
+		for _, rr := range r.Ns {
+			if soa, ok := rr.(*dns.SOA); ok {
+				return min(soa.Hdr.Ttl, soa.Minttl, maxNegativeTTL)
+			}
+		}
+	}
+	return 0
+}
 func respond(req *dns.Msg, rcode int) *dns.Msg {
 	r := new(dns.Msg)
 	r.SetRcode(req, rcode)
@@ -177,7 +239,7 @@ func (s *Server) resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, string) {
 	}
 	// DNSSEC, EDNS client subnet, CD and nonstandard query flags must be forwarded intact.
 	// Conservative cache behavior prevents mixing responses with different DNS semantics.
-	cacheable := req.IsEdns0() == nil && !req.CheckingDisabled && !req.AuthenticatedData
+	cacheable := cacheable(req)
 	k := key(q)
 	if cacheable {
 		now := time.Now()
@@ -190,6 +252,9 @@ func (s *Server) resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, string) {
 			r := ageTTLs(answer.Copy(), stored)
 			r.Id = req.Id
 			r.RecursionDesired = req.RecursionDesired
+			if edns := req.IsEdns0(); edns != nil {
+				r.SetEdns0(edns.UDPSize(), false)
+			}
 			return r, "cache"
 		}
 		if found {
@@ -215,16 +280,10 @@ func (s *Server) resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, string) {
 	if response == nil {
 		return respond(req, dns.RcodeServerFailure), "error"
 	}
-	if cacheable && response.Rcode == dns.RcodeSuccess && len(response.Answer) > 0 && !response.Truncated {
-		ttl := uint32(300)
-		for _, section := range [][]dns.RR{response.Answer, response.Ns, response.Extra} {
-			for _, rr := range section {
-				if rr.Header().Ttl < ttl {
-					ttl = rr.Header().Ttl
-				}
-			}
-		}
-		if ttl > 0 {
+	if cacheable {
+		if ttl := cacheTTL(response); ttl > 0 {
+			stored := response.Copy()
+			stored.Extra = withoutOPT(stored.Extra)
 			now := time.Now()
 			s.mu.Lock()
 			if len(s.cache) >= s.MaxCache {
@@ -237,7 +296,7 @@ func (s *Server) resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, string) {
 					break
 				}
 			}
-			s.cache[k] = cacheEntry{answer: response.Copy(), stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
+			s.cache[k] = cacheEntry{answer: stored, stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
 			s.mu.Unlock()
 		}
 	}
@@ -370,6 +429,16 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	if resp == nil {
 		resp = respond(req, dns.RcodeServerFailure)
 	}
+	// A cached or TCP-retried answer may be larger than this client can take
+	// over UDP; trim it to the advertised size and set TC so the client
+	// retries over TCP.
+	if _, udp := w.RemoteAddr().(*net.UDPAddr); udp {
+		size := dns.MinMsgSize
+		if edns := req.IsEdns0(); edns != nil {
+			size = int(edns.UDPSize())
+		}
+		resp.Truncate(size)
+	}
 	_ = w.WriteMsg(resp)
 	if s.Logs != nil {
 		e := observability.Event{Time: time.Now().UTC(), Source: source, Rcode: dns.RcodeToString[resp.Rcode], DurationMS: float64(time.Since(start).Microseconds()) / 1000}
@@ -390,13 +459,32 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	}
 }
 func (s *Server) Lookup(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
+	r, _, err := s.Resolve(ctx, name, qtype)
+	return r, err
+}
+
+// Resolve answers a question exactly as a DNS client's query would be
+// answered and also reports where the answer came from: "local", "cache",
+// "upstream" or "error".
+func (s *Server) Resolve(ctx context.Context, name string, qtype uint16) (*dns.Msg, string, error) {
 	if s == nil {
-		return nil, errors.New("server unavailable")
+		return nil, "", errors.New("server unavailable")
 	}
 	req := new(dns.Msg)
 	req.SetQuestion(dns.Fqdn(name), qtype)
-	r, _ := s.resolve(ctx, req)
-	return r, nil
+	r, source := s.resolve(ctx, req)
+	return r, source, nil
+}
+
+// FlushCache drops every cached upstream response and reports how many
+// entries were removed.
+func (s *Server) FlushCache() int {
+	s.mu.Lock()
+	removed := len(s.cache)
+	s.cache = make(map[string]cacheEntry)
+	s.mu.Unlock()
+	s.cacheEvictions.Add(uint64(removed))
+	return removed
 }
 
 func (s *Server) UpstreamAddresses() []string {

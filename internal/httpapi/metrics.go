@@ -13,6 +13,25 @@ import (
 	"github.com/anxuanzi/QuillDNS/internal/observability"
 )
 
+// overview serves the dashboard: window totals, the previous window's totals
+// for comparison, and the chart series — all from minute rollups.
+func (a *API) overview(w http.ResponseWriter, r *http.Request) {
+	window := r.URL.Query().Get("window")
+	if window == "" {
+		window = "24h"
+	}
+	if !slices.Contains(observability.TrendWindows(), window) {
+		problem(w, 400, "window must be one of "+strings.Join(observability.TrendWindows(), ", "))
+		return
+	}
+	overview, err := a.Telemetry.Overview(r.Context(), time.Now(), window)
+	if err != nil {
+		problem(w, 503, "query history unavailable")
+		return
+	}
+	respond(w, 200, overview)
+}
+
 // trend serves query volume and latency buckets for a selectable window.
 func (a *API) trend(w http.ResponseWriter, r *http.Request) {
 	window := r.URL.Query().Get("window")
@@ -37,8 +56,7 @@ func (a *API) tops(w http.ResponseWriter, r *http.Request) {
 	if window == "" {
 		window = "1h"
 	}
-	span, ok := observability.TrendSpan(window)
-	if !ok {
+	if !slices.Contains(observability.TrendWindows(), window) {
 		problem(w, 400, "window must be one of "+strings.Join(observability.TrendWindows(), ", "))
 		return
 	}
@@ -51,15 +69,12 @@ func (a *API) tops(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	// Truncating the window start to the minute keeps repeated requests on one
-	// cache key without materially changing minute-scale rankings.
-	since := time.Now().Add(-span).Truncate(time.Minute)
-	tops, err := a.Telemetry.Tops(r.Context(), since, limit)
+	tops, err := a.Telemetry.WindowTops(window, limit)
 	if err != nil {
 		problem(w, 503, "query history unavailable")
 		return
 	}
-	respond(w, 200, map[string]any{"data": tops})
+	respond(w, 200, map[string]any{"window": window, "data": tops})
 }
 
 // resolverHealth serves cache and upstream forwarder health snapshots.

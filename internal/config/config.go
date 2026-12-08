@@ -23,7 +23,10 @@ const (
 	DefaultLogRetentionDays = 7
 	// DefaultLogMaxRows bounds how many query-history rows may accumulate,
 	// so a busy resolver can never outgrow its disk through logging alone.
-	DefaultLogMaxRows = 100_000
+	// Time is the limit operators think in; this is the safety net behind it,
+	// sized so that a week of history fits for all but the busiest resolvers
+	// (5 million rows is roughly 1 GB on disk).
+	DefaultLogMaxRows = 5_000_000
 )
 
 // Bounds for the query-history retention knobs. The upper limits keep a
@@ -32,7 +35,7 @@ const (
 	MinLogRetentionDays = 1
 	MaxLogRetentionDays = 365
 	MinLogMaxRows       = 1_000
-	MaxLogMaxRows       = 5_000_000
+	MaxLogMaxRows       = 50_000_000
 )
 
 // Config contains only core resolver process settings. OIDC secrets are read

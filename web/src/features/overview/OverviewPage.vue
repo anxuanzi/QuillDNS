@@ -1,331 +1,480 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { api } from '../../lib/api'
-import { openClientQueries } from '../../lib/navigation'
-import { AreaChart, LineChart } from 'vue-chrts'
-import { useColorMode } from '../../lib/theme'
+import { useAutoRefresh } from '../../lib/live'
+import { useQueryParam } from '../../lib/query-state'
+import { DEFAULT_RANGE, isRange, rangeOf } from '../../lib/ranges'
+import { useRecords, useResolver, useSystem } from '../../lib/shared'
+import { formatAgo, formatCount, formatDateTime, formatInt, formatMs, formatMsShort, formatPercent, formatRate, trimDot } from '../../lib/format'
+import BarList, { type BarItem } from '../../components/BarList.vue'
+import RangePicker from '../../components/RangePicker.vue'
+import SegmentBar from '../../components/SegmentBar.vue'
+import StatCard from '../../components/StatCard.vue'
+import TimeChart, { type ChartSeries } from '../../components/TimeChart.vue'
 
-const { data: metrics, refetch: refreshMetrics, error: metricsError } = useQuery({
-  key: ['metrics'],
-  query: api.metrics
-})
-const trendWindow = ref('1h')
-const TREND_WINDOWS = [
-  { label: 'Last hour', value: '1h' },
-  { label: 'Last 24 hours', value: '24h' },
-  { label: 'Last 7 days', value: '7d' }
-]
-const trendSpanLabel = computed(() => trendWindow.value === '1h' ? 'last hour' : trendWindow.value === '24h' ? 'last 24 hours' : 'last 7 days')
-const trendBucketLabel = computed(() => {
-  const seconds = trend.value?.bucket_seconds ?? 300
-  return seconds >= 3600 ? (seconds / 3600) + '-hour buckets' : (seconds / 60) + '-minute intervals'
-})
-const { data: trend, refetch: refreshTrend, error: trendError } = useQuery({
-  key: () => ['metrics', 'trend', trendWindow.value],
-  query: () => api.trend(trendWindow.value)
-})
-const { data: tops, refetch: refreshTops, error: topsError } = useQuery({
-  key: ['metrics', 'tops'],
-  query: () => api.tops('1h', 8)
-})
-const { data: resolver, refetch: refreshResolver, error: resolverError } = useQuery({
-  key: ['metrics', 'resolver'],
-  query: api.resolver
-})
+const rangeParam = useQueryParam('range', DEFAULT_RANGE)
+const range = computed(() => isRange(rangeParam.value) ? rangeParam.value : DEFAULT_RANGE)
+const preset = computed(() => rangeOf(range.value))
 
-const topDomains = computed(() => tops.value?.data.domains ?? [])
-const topClients = computed(() => tops.value?.data.clients ?? [])
-const topTypes = computed(() => tops.value?.data.types ?? [])
-const topRcodes = computed(() => tops.value?.data.rcodes ?? [])
-const trimDot = (value: string) => value.replace(/\.$/, '')
-const hostOf = (client: string) => client.split(':')[0] || client
-const rcodeColor = (rcode: string) => (rcode === 'NOERROR' ? 'success' : rcode === 'NXDOMAIN' ? 'neutral' : 'error')
-const topShare = (count: number) => {
-  const biggest = topDomains.value[0]?.count ?? 0
-  return (biggest ? 100 * count / biggest : 0).toFixed(1)
+// A range change keeps the previous render on screen (dimmed) until the new
+// data arrives, instead of collapsing the page into skeletons.
+const overviewQuery = useQuery({ key: () => ['overview', range.value], query: () => api.overview(range.value), placeholderData: previous => previous })
+const topsQuery = useQuery({ key: () => ['tops', range.value], query: () => api.tops(range.value, 8), placeholderData: previous => previous })
+const summaryQuery = useQuery({ key: ['summary'], query: api.summary })
+const { data: resolver, refetch: refetchResolver } = useResolver()
+const { data: system } = useSystem()
+const { data: records } = useRecords()
+
+useAutoRefresh(() => Promise.all([
+  overviewQuery.refetch(), topsQuery.refetch(), summaryQuery.refetch(), refetchResolver()
+]))
+
+const overview = computed(() => overviewQuery.data.value)
+const tops = computed(() => topsQuery.data.value?.data)
+const loading = computed(() => !overview.value)
+const stale = computed(() => overviewQuery.isPlaceholderData.value)
+const current = computed(() => overview.value?.current)
+const previous = computed(() => overview.value?.previous)
+const hasTraffic = computed(() => (current.value?.queries ?? 0) > 0)
+
+// ---- Headline numbers --------------------------------------------------------
+
+interface Delta { text?: string, direction: 'up' | 'down' | 'flat' }
+/** Relative change, e.g. +12.4%. Absent when there is nothing to compare with. */
+function relative(now: number, before: number): Delta {
+  if (!(before > 0) || !previous.value?.queries) return { direction: 'flat' }
+  const change = (now - before) / before
+  if (Math.abs(change) < 0.0005) return { text: '0%', direction: 'flat' }
+  const percent = Math.abs(change * 100)
+  // Against a nearly empty previous window the exact ratio is noise.
+  const text = percent > 999 ? '>999%' : (change > 0 ? '+' : '−') + (percent >= 100 ? percent.toFixed(0) : percent.toFixed(1)) + '%'
+  return { text, direction: change > 0 ? 'up' : 'down' }
 }
-const liveCacheHitRate = computed(() => {
-  const cache = resolver.value?.cache
-  if (!cache || cache.hits + cache.misses === 0) return '—'
-  return (100 * cache.hits / (cache.hits + cache.misses)).toFixed(1) + '%'
+/** Change of a share in percentage points, e.g. +2.1 pt. */
+function points(now: number, before: number): Delta {
+  if (!previous.value?.queries || !Number.isFinite(now) || !Number.isFinite(before)) return { direction: 'flat' }
+  const change = (now - before) * 100
+  if (Math.abs(change) < 0.05) return { text: '0 pt', direction: 'flat' }
+  return { text: (change > 0 ? '+' : '−') + Math.abs(change).toFixed(1) + ' pt', direction: change > 0 ? 'up' : 'down' }
+}
+const tone = (delta: Delta, better: 'up' | 'down') => delta.direction === 'flat' || !delta.text ? 'neutral' : delta.direction === better ? 'good' : 'bad'
+
+const hitRate = (stats?: { cache: number, upstream: number }) => stats && stats.cache + stats.upstream > 0 ? stats.cache / (stats.cache + stats.upstream) : NaN
+const failRate = (stats?: { failures: number, queries: number }) => stats && stats.queries > 0 ? stats.failures / stats.queries : NaN
+
+const compareLabel = computed(() => 'Compared with the ' + preset.value.label.replace('Last ', '') .replace(/^hour$/, '1 hour') + ' before')
+const queriesDelta = computed(() => relative(current.value?.queries ?? 0, previous.value?.queries ?? 0))
+const latencyDelta = computed(() => relative(current.value?.p95_latency_ms ?? 0, previous.value?.p95_latency_ms ?? 0))
+const hitDelta = computed(() => points(hitRate(current.value), hitRate(previous.value)))
+const failDelta = computed(() => points(failRate(current.value), failRate(previous.value)))
+
+// ---- Series ------------------------------------------------------------------
+
+// The newest bucket is still filling. Volume is charted as a rate over the
+// time that has actually elapsed, so the right edge does not dive toward
+// zero; a bucket that has barely started is too noisy to plot at all.
+const frame = computed(() => {
+  const series = overview.value?.series ?? []
+  const width = overview.value?.bucket_seconds ?? 60
+  if (!series.length) return { points: series, width, lastSeconds: width }
+  const end = new Date(overview.value!.end).getTime()
+  const lastStart = new Date(series[series.length - 1].time).getTime()
+  const elapsed = Math.min(width, Math.max(0, (end - lastStart) / 1000))
+  // …unless it holds the only traffic there is, as on a fresh install.
+  const drop = elapsed < width * 0.25 && series.slice(0, -1).some(point => point.queries > 0)
+  return { points: drop ? series.slice(0, -1) : series, width, lastSeconds: drop ? width : Math.max(elapsed, Math.min(width, 60)) }
+})
+const times = computed(() => frame.value.points.map(point => new Date(point.time).getTime()))
+const seconds = (index: number) => index === frame.value.points.length - 1 ? frame.value.lastSeconds : frame.value.width
+
+const rateUnit = computed(() => {
+  let max = 0
+  frame.value.points.forEach((point, index) => { max = Math.max(max, point.queries / seconds(index)) })
+  if (max >= 1) return { factor: 1, suffix: '/s', name: 'second' }
+  if (max * 60 >= 1) return { factor: 60, suffix: '/min', name: 'minute' }
+  return { factor: 3600, suffix: '/h', name: 'hour' }
+})
+const formatRateValue = (value: number) => (value >= 100 ? formatCount(value) : value >= 10 ? value.toFixed(1) : value.toFixed(2).replace(/\.?0+$/, '') || '0') + rateUnit.value.suffix
+const rate = (pick: (point: (typeof frame.value.points)[number]) => number) =>
+  frame.value.points.map((point, index) => pick(point) / seconds(index) * rateUnit.value.factor)
+
+const trafficSeries = computed<ChartSeries[]>(() => [
+  { key: 'local', label: 'Local records', color: 'var(--qd-local)', values: rate(point => point.local) },
+  { key: 'cache', label: 'Cache', color: 'var(--qd-cache)', values: rate(point => point.cache) },
+  { key: 'upstream', label: 'Upstream', color: 'var(--qd-upstream)', values: rate(point => point.upstream) }
+])
+const trafficNote = (index: number) => formatInt(frame.value.points[index].queries) + ' queries in this interval'
+
+const latencySeries = computed<ChartSeries[]>(() => {
+  const pick = (key: 'p50_latency_ms' | 'p95_latency_ms' | 'p99_latency_ms') =>
+    frame.value.points.map(point => point.queries > 0 ? point[key] : null)
+  return [
+    { key: 'p50', label: 'p50 (median)', color: 'var(--qd-p50)', values: pick('p50_latency_ms') },
+    { key: 'p95', label: 'p95', color: 'var(--qd-p95)', values: pick('p95_latency_ms') },
+    { key: 'p99', label: 'p99', color: 'var(--qd-p99)', values: pick('p99_latency_ms') }
+  ]
 })
 
-const cacheHitRate = computed(() => metrics.value?.queries
-  ? (100 * (metrics.value.cache ?? 0) / metrics.value.queries).toFixed(1)
-  : '0.0')
-const chartData = computed(() => (trend.value?.data ?? []).map(point => ({
-  time: new Date(point.time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }),
-  queries: point.queries,
-  latency: Number(point.average_latency_ms.toFixed(3))
+const errorTimes = computed(() => (overview.value?.series ?? []).map(point => new Date(point.time).getTime()))
+const errorSeries = computed<ChartSeries[]>(() => [
+  { key: 'nxdomain', label: 'NXDOMAIN', color: 'var(--qd-warn-mark)', values: (overview.value?.series ?? []).map(point => point.nxdomain) },
+  { key: 'failures', label: 'Failures', color: 'var(--qd-bad-mark)', values: (overview.value?.series ?? []).map(point => point.failures) }
+])
+
+const closed = computed(() => (overview.value?.series ?? []).slice(0, -1))
+const sparks = computed(() => ({
+  queries: closed.value.map(point => point.queries),
+  latency: closed.value.map(point => point.queries ? point.p95_latency_ms : null),
+  hit: closed.value.map(point => point.cache + point.upstream > 0 ? point.cache / (point.cache + point.upstream) : null),
+  failures: closed.value.map(point => point.failures)
+}))
+
+// ---- Breakdown ---------------------------------------------------------------
+
+const sources = computed(() => {
+  const stats = current.value
+  const total = stats?.queries ?? 0
+  const other = Math.max(0, total - (stats?.local ?? 0) - (stats?.cache ?? 0) - (stats?.upstream ?? 0))
+  const rows = [
+    { key: 'local', label: 'Local records', hint: 'Answered from your overrides', value: stats?.local ?? 0, color: 'var(--qd-local)', latency: stats?.local_avg_latency_ms },
+    { key: 'cache', label: 'Cache', hint: 'Recent upstream answers', value: stats?.cache ?? 0, color: 'var(--qd-cache)', latency: stats?.cache_avg_latency_ms },
+    { key: 'upstream', label: 'Upstream', hint: 'Forwarded to a resolver', value: stats?.upstream ?? 0, color: 'var(--qd-upstream)', latency: stats?.upstream_avg_latency_ms }
+  ]
+  if (other > 0) rows.push({ key: 'error', label: 'Unanswered', hint: 'Refused or failed before an answer', value: other, color: 'var(--qd-dim)', latency: undefined })
+  return { rows, total }
+})
+
+const windowQuery = computed(() => range.value === DEFAULT_RANGE ? {} : { range: range.value })
+const domainItems = computed<BarItem[]>(() => (tops.value?.domains ?? []).map(entry => ({
+  key: entry.value, label: trimDot(entry.value), value: entry.count,
+  to: { path: '/queries', query: { ...windowQuery.value, name: entry.value } }
 })))
-const { mode } = useColorMode()
-const volumeCategories = computed(() => ({
-  queries: { name: 'DNS queries', color: mode.value === 'dark' ? '#65d6e6' : '#098ca3' }
-}))
-const latencyCategories = computed(() => ({
-  latency: { name: 'Mean processing time (ms)', color: mode.value === 'dark' ? '#a9a7ff' : '#686fe0' }
-}))
-const hasActivity = computed(() => chartData.value.some(item => item.queries > 0))
-const trafficDomain = computed<[number, number]>(() => [
-  0, Math.max(1, Math.ceil(Math.max(0, ...chartData.value.map(point => point.queries)) * 1.18))
-])
-const latencyDomain = computed<[number, number]>(() => [
-  0, Math.max(0.01, Math.max(0, ...chartData.value.map(point => point.latency)) * 1.18)
-])
-const timeTick = (tick: number | Date): string => chartData.value[Math.floor(Number(tick))]?.time ?? ''
-const formatMS = (value: number | undefined) => (value ?? 0).toFixed(2) + ' ms'
+const clientItems = computed<BarItem[]>(() => (tops.value?.clients ?? []).map(entry => ({
+  key: entry.value, label: entry.value, value: entry.count,
+  to: { path: '/queries', query: { ...windowQuery.value, client: entry.value } }
+})))
+const problemItems = computed<BarItem[]>(() => (tops.value?.problems ?? []).map(entry => ({
+  key: entry.name + entry.rcode, label: trimDot(entry.name), value: entry.count,
+  tag: entry.rcode, tagTone: entry.rcode === 'NXDOMAIN' ? 'warn' : 'bad',
+  to: { path: '/queries', query: { ...windowQuery.value, name: entry.name, rcode: entry.rcode } }
+})))
+const typeItems = computed<BarItem[]>(() => (tops.value?.types ?? []).map(entry => ({
+  key: entry.value, label: entry.value, value: entry.count,
+  to: { path: '/queries', query: { ...windowQuery.value, type: entry.value } }
+})))
+const rcodeItems = computed<BarItem[]>(() => (tops.value?.rcodes ?? []).map(entry => ({
+  key: entry.value, label: entry.value, value: entry.count,
+  to: { path: '/queries', query: { ...windowQuery.value, rcode: entry.value } }
+})))
 
-// The dashboard polls every five seconds; the Live toggle and a hidden tab
-// both pause the polling so background dashboards never load the server.
-const live = ref(true)
-let interval: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  interval = setInterval(() => {
-    if (!live.value || document.hidden) return
-    void refreshMetrics()
-    void refreshTrend()
-    void refreshTops()
-    void refreshResolver()
-  }, 5000)
+// Rankings read the raw log, which is bounded; say so when they cover less
+// than the selected range instead of silently showing partial numbers.
+const coverage = computed(() => {
+  const since = tops.value?.covered_since
+  if (!since || !overview.value) return ''
+  const gap = new Date(since).getTime() - new Date(overview.value.start).getTime()
+  return gap > preset.value.seconds * 1000 * 0.02 ? 'Rankings cover queries since ' + formatDateTime(since) : ''
 })
-onUnmounted(() => { if (interval) clearInterval(interval) })
 
-const domain = ref('example.com')
-const type = ref('A')
-const lookupResult = ref<{ rcode: string; answers: string[]; duration_ms: number } | null>(null)
-const lookupError = ref('')
-const busy = ref(false)
-async function lookup() {
-  if (busy.value) return
-  busy.value = true
-  lookupError.value = ''
-  lookupResult.value = null
-  try {
-    lookupResult.value = await api.lookup(domain.value, type.value)
-    // A lookup is a real resolver operation; refresh the dashboard so metrics stay current.
-    void refreshMetrics()
-  } catch (error) {
-    lookupError.value = error instanceof Error ? error.message : 'Lookup failed'
-  } finally {
-    busy.value = false
+const footnote = computed(() => [
+  overview.value ? preset.value.label + ': ' + formatDateTime(overview.value.start) + ' → now.' : '',
+  coverage.value ? coverage.value + ' — the query log keeps a bounded number of rows; charts and totals are complete.' : '',
+  records.value ? formatInt(records.value.data.filter(record => record.enabled).length) + ' local records are being served.' : ''
+].filter(Boolean).join(' '))
+
+// ---- Health ------------------------------------------------------------------
+
+const upstreams = computed(() => resolver.value?.upstreams ?? [])
+const cache = computed(() => resolver.value?.cache)
+const lifetimeHit = computed(() => cache.value && cache.value.hits + cache.value.misses > 0 ? cache.value.hits / (cache.value.hits + cache.value.misses) : NaN)
+const alerts = computed(() => {
+  const out: { key: string, tone: 'warn' | 'bad', icon: string, title: string, text: string, to: string, action: string }[] = []
+  const down = upstreams.value.filter(upstream => upstream.status !== 'healthy')
+  if (down.length) {
+    out.push({
+      key: 'upstreams', tone: down.length === upstreams.value.length ? 'bad' : 'warn', icon: 'i-lucide-server-crash',
+      title: down.length === upstreams.value.length ? 'Every upstream resolver is failing' : down.length + ' upstream resolver' + (down.length > 1 ? 's are' : ' is') + ' not healthy',
+      text: down.map(upstream => upstream.address + (upstream.last_error ? ' — ' + upstream.last_error : '')).join(' · '),
+      to: '/settings/upstreams', action: 'Review upstreams'
+    })
   }
-}
+  const dropped = summaryQuery.data.value?.dropped_logs ?? 0
+  if (dropped > 0) {
+    out.push({
+      key: 'dropped', tone: 'warn', icon: 'i-lucide-database-zap',
+      title: formatInt(dropped) + ' queries were answered but not logged',
+      text: 'The log writer could not keep up since the last restart. Answers were not affected; history and rankings are missing those queries.',
+      to: '/settings/storage', action: 'Storage details'
+    })
+  }
+  return out
+})
+const statusLabel = { healthy: 'Healthy', failing: 'Failing', cooling: 'Cooling down' }
+const statusTone = { healthy: 'good', failing: 'bad', cooling: 'warn' }
 </script>
 
 <template>
-  <section class="kpis" aria-label="DNS performance">
-    <div v-for="item in [
-      { label: 'Total queries', value: (metrics?.queries ?? 0).toLocaleString(), icon: 'i-lucide-radio-tower', detail: 'Since the last restart' },
-      { label: 'Average response time', value: formatMS(metrics?.average_latency_ms), icon: 'i-lucide-timer', detail: 'Overall DNS processing' },
-      { label: 'P95 latency', value: formatMS(metrics?.p95_latency_ms), icon: 'i-lucide-gauge', detail: 'Latest in-memory query window' },
-      { label: 'Served from cache', value: cacheHitRate + '%', icon: 'i-lucide-database', detail: 'Share of responses from the local cache' }
-    ]" :key="item.label" class="panel kpi">
-      <div class="kpi-head">
-        <span class="kpi-label">{{ item.label }}</span>
-        <UIcon :name="item.icon" class="size-5 kpi-icon" />
-      </div>
-      <div class="kpi-value">{{ item.value }}</div>
-      <div class="kpi-detail">{{ item.detail }}</div>
-    </div>
-  </section>
-  <div v-if="metricsError" class="notice-error" role="alert">Unable to fetch live statistics: {{ metricsError.message }}</div>
+  <div class="qd-page">
+    <Teleport defer to="#qd-topbar-slot"><RangePicker v-model="rangeParam" /></Teleport>
 
-  <section class="grid2" aria-label="DNS performance charts">
-    <div class="panel">
-      <div class="chart-head">
-        <div>
-          <h2 class="section-title">DNS traffic</h2>
-          <p class="chart-note">Query volume · {{ trendSpanLabel }} · {{ trendBucketLabel }}</p>
-        </div>
-        <span class="chart-legend">
-          <label class="live-toggle" title="Refresh the dashboard every five seconds"><input v-model="live" type="checkbox" aria-label="Auto-refresh dashboard"> Live</label>
-          <USelect v-model="trendWindow" :items="TREND_WINDOWS" class="w-36" aria-label="Trend window" />
-          <span class="chart-dot" /> Queries
-        </span>
+    <TransitionGroup name="list" tag="div" class="alerts">
+      <div v-for="alert in alerts" :key="alert.key" class="alert" :class="alert.tone" role="status">
+        <UIcon :name="alert.icon" class="alert-icon" />
+        <div class="alert-text"><strong>{{ alert.title }}</strong><span>{{ alert.text }}</span></div>
+        <UButton :to="alert.to" size="sm" color="neutral" variant="outline">{{ alert.action }}</UButton>
       </div>
-      <div class="chart-frame">
-        <AreaChart
-          v-if="hasActivity"
-          :data="chartData"
-          :categories="volumeCategories"
-          :y-domain="trafficDomain"
-          :height="192"
-          :x-formatter="timeTick"
-          :x-num-ticks="4"
-          :y-grid-line="true"
-          :hide-legend="true"
-          :duration="0"
-          aria-label="DNS query volume by five-minute interval"
-        />
-        <div v-else class="trend-empty">
-          <UIcon name="i-lucide-chart-no-axes-column" class="size-6" />
-          <span>No DNS traffic yet</span>
-          <small>Your first queries will appear here automatically.</small>
-        </div>
-      </div>
-    </div>
-    <div class="panel">
-      <div class="chart-head">
-        <div>
-          <h2 class="section-title">Response latency</h2>
-          <p class="chart-note">Mean DNS processing time · {{ trendSpanLabel }}</p>
-        </div>
-        <span class="chart-legend"><span class="chart-dot" /> Milliseconds</span>
-      </div>
-      <div class="chart-frame">
-        <LineChart
-          v-if="hasActivity"
-          :data="chartData"
-          :categories="latencyCategories"
-          :y-domain="latencyDomain"
-          :height="192"
-          :x-formatter="timeTick"
-          :x-num-ticks="4"
-          :y-grid-line="true"
-          :hide-legend="true"
-          :duration="0"
-          aria-label="Average DNS processing latency by five-minute interval"
-        />
-        <div v-else class="trend-empty">
-          <UIcon name="i-lucide-timer" class="size-6" />
-          <span>No latency samples yet</span>
-          <small>Processing time is measured from real DNS requests.</small>
-        </div>
-      </div>
-    </div>
-  </section>
-  <div v-if="trendError" role="alert" class="notice-error">Unable to load historical metrics: {{ trendError.message }}</div>
+    </TransitionGroup>
 
-  <section class="grid2" style="margin-top:16px">
-    <div class="panel">
-      <h2 class="section-title">Resolver activity</h2>
-      <p class="subheading" style="margin-top:5px">Where your answers come from</p>
-      <div class="distribution">
-        <div v-for="item in [
-          { label: 'Local overrides', value: metrics?.local ?? 0 },
-          { label: 'Response cache', value: metrics?.cache ?? 0 },
-          { label: 'Public upstreams', value: metrics?.upstream ?? 0 }
-        ]" :key="item.label" class="distribution-item">
-          <div class="distribution-label">
-            <span>{{ item.label }}</span>
-            <span>{{ (metrics?.queries ? item.value / metrics.queries * 100 : 0).toFixed(1) }}%</span>
-          </div>
-          <div class="meter">
-            <div class="meter-fill" :style="{ width: (metrics?.queries ? item.value / metrics.queries * 100 : 0) + '%' }" />
-          </div>
-        </div>
-      </div>
-      <div class="metric-mini-grid" aria-label="Average processing time by resolution source">
-        <div v-for="item in [
-          { label: 'Local', value: metrics?.local_avg_latency_ms },
-          { label: 'Cache', value: metrics?.cache_avg_latency_ms },
-          { label: 'Upstream', value: metrics?.upstream_avg_latency_ms }
-        ]" :key="item.label" class="metric-mini">
-          <div class="metric-mini-label">{{ item.label }}</div>
-          <strong class="metric-mini-value">{{ formatMS(item.value) }}</strong>
-        </div>
-      </div>
-      <div class="inline-metric" style="margin-top:17px"><span>P99 latency · latest in-memory window</span><strong>{{ formatMS(metrics?.p99_latency_ms) }}</strong></div>
-      <div class="inline-metric"><span>Hard errors (SERVFAIL / REFUSED)</span><strong>{{ metrics?.failures ?? 0 }}</strong></div>
-      <div class="inline-metric"><span>Name not found (NXDOMAIN)</span><strong>{{ metrics?.nxdomain ?? 0 }}</strong></div>
-      <div class="inline-metric"><span>Dropped query-log events</span><strong>{{ metrics?.dropped_logs ?? 0 }}</strong></div>
-    </div>
-
-    <div class="panel">
-      <h2 class="section-title">DNS lookup</h2>
-      <p class="subheading" style="margin-top:5px">Test how your active DNS resolver responds</p>
-      <form class="lookup-form" @submit.prevent="lookup">
-        <label class="field-label" for="lookup-name">Domain or hostname</label>
-        <UInput id="lookup-name" v-model="domain" placeholder="example.com" size="lg" class="w-full" required />
-        <label class="field-label" for="lookup-type">Record type</label>
-        <div class="lookup-row">
-          <USelect v-model="type" :items="['A','AAAA','CNAME','TXT','MX','SRV','PTR','CAA']" class="w-36" />
-          <UButton type="submit" icon="i-lucide-search" block :loading="busy" :disabled="busy">Resolve</UButton>
-        </div>
-      </form>
-      <div v-if="lookupResult" class="lookup-result" aria-live="polite">
-        <div class="lookup-result-meta">
-          <UBadge :color="lookupResult.rcode === 'NOERROR' ? 'success' : 'warning'" variant="subtle">{{ lookupResult.rcode }}</UBadge>
-          <span class="lookup-latency"><UIcon name="i-lucide-timer" class="size-3" /> {{ formatMS(lookupResult.duration_ms) }} processing time</span>
-        </div>
-        <div v-for="answer in lookupResult.answers" :key="answer" class="mono result-answer">{{ answer }}</div>
-        <div v-if="!lookupResult.answers.length" class="muted">No answer records returned.</div>
-      </div>
-      <div v-if="lookupError" class="notice-error" role="alert">{{ lookupError }}</div>
-      <p class="footnote">Lookup timings include proxy processing and any upstream wait; they are not network round-trip measurements from your browser.</p>
-    </div>
-  </section>
-
-  <section class="grid2" style="margin-top:16px" aria-label="Query analytics and resolver health">
-    <div class="panel">
-      <h2 class="section-title">Top activity · last hour</h2>
-      <p class="subheading" style="margin-top:5px">Most requested domains, busiest clients and response codes</p>
-      <div v-if="topsError" class="notice-error" role="alert">Unable to load top activity: {{ topsError.message }}</div>
-      <div v-if="!topDomains.length" class="trend-empty" style="padding:26px 0">
-        <span>No queries logged in the last hour.</span>
-      </div>
-      <div v-if="topDomains.length" class="distribution" style="margin:18px 0 8px">
-        <div v-for="entry in topDomains" :key="entry.value" class="distribution-item">
-          <div class="distribution-label">
-            <span class="mono">{{ trimDot(entry.value) }}</span>
-            <span>{{ entry.count.toLocaleString() }}</span>
-          </div>
-          <div class="meter"><div class="meter-fill" :style="{ width: topShare(entry.count) + '%' }" /></div>
-        </div>
-      </div>
-      <div v-if="topClients.length || topTypes.length || topRcodes.length" class="metric-mini-grid" aria-label="Busiest clients, record types and response codes">
-        <div class="metric-mini">
-          <div class="metric-mini-label">Busiest clients</div>
-          <div v-for="entry in topClients" :key="entry.value" class="top-row">
-            <button type="button" class="linklike mono" :aria-label="'Show query history for client ' + hostOf(entry.value)" @click="openClientQueries(hostOf(entry.value))">{{ hostOf(entry.value) }}</button>
-            <strong>{{ entry.count.toLocaleString() }}</strong>
-          </div>
-          <div v-if="!topClients.length" class="top-row muted">—</div>
-        </div>
-        <div class="metric-mini">
-          <div class="metric-mini-label">Record types</div>
-          <div v-for="entry in topTypes" :key="entry.value" class="top-row">
-            <span><UBadge color="neutral" variant="subtle">{{ entry.value }}</UBadge></span>
-            <strong>{{ entry.count.toLocaleString() }}</strong>
-          </div>
-          <div v-if="!topTypes.length" class="top-row muted">—</div>
-        </div>
-        <div class="metric-mini">
-          <div class="metric-mini-label">Response codes</div>
-          <div v-for="entry in topRcodes" :key="entry.value" class="top-row">
-            <span><UBadge :color="rcodeColor(entry.value)" variant="subtle">{{ entry.value }}</UBadge></span>
-            <strong>{{ entry.count.toLocaleString() }}</strong>
-          </div>
-          <div v-if="!topRcodes.length" class="top-row muted">—</div>
+    <div v-if="overview && !hasTraffic && !previous?.queries" class="qd-card qd-rise">
+      <div class="qd-empty" style="padding: 40px 16px">
+        <UIcon name="i-lucide-radio-tower" class="icon" />
+        <strong>No DNS queries in the {{ preset.label.toLowerCase() }}</strong>
+        <span>Point a client or your router at this server to see traffic here.</span>
+        <code v-if="system" class="mono hint">dig @{{ system.runtime.dns_listen.replace(/^(0\.0\.0\.0|\[::\])?:/, '&lt;this-host&gt; -p ') }} example.com</code>
+        <div class="mt-3 flex gap-2">
+          <UButton to="/records?new=1" icon="i-lucide-plus">Add a record</UButton>
+          <UButton to="/lookup" color="neutral" variant="outline" icon="i-lucide-search-check">Test a lookup</UButton>
         </div>
       </div>
     </div>
 
-    <div class="panel">
-      <h2 class="section-title">Cache &amp; upstream health</h2>
-      <p class="subheading" style="margin-top:5px">Live resolver state since the last restart</p>
-      <div v-if="resolverError" class="notice-error" role="alert">Unable to load resolver health: {{ resolverError.message }}</div>
-      <div class="inline-metric" style="margin-top:17px"><span>Cache hit ratio (hits / lookups)</span><strong>{{ liveCacheHitRate }}</strong></div>
-      <div class="inline-metric"><span>Cache entries</span><strong>{{ resolver?.cache.entries ?? 0 }} / {{ resolver?.cache.max ?? 0 }}</strong></div>
-      <div class="inline-metric"><span>Cache hits</span><strong>{{ (resolver?.cache.hits ?? 0).toLocaleString() }}</strong></div>
-      <div class="inline-metric"><span>Cache misses</span><strong>{{ (resolver?.cache.misses ?? 0).toLocaleString() }}</strong></div>
-      <div class="inline-metric"><span>Cache entries expired or evicted</span><strong>{{ (resolver?.cache.evictions ?? 0).toLocaleString() }}</strong></div>
-      <div class="upstream-list" aria-label="Upstream resolver health">
-        <div v-for="upstream in resolver?.upstreams ?? []" :key="upstream.address" class="inline-metric">
-          <span class="upstream-label">
-            <span class="dot" :class="upstream.status === 'healthy' ? '' : 'dot-warn'" aria-hidden="true" />
-            <span class="mono">{{ upstream.address }}</span>
-            <UBadge v-if="upstream.status !== 'healthy'" :color="upstream.status === 'cooling' ? 'error' : 'warning'" variant="subtle">{{ upstream.status }}</UBadge>
-          </span>
-          <strong>
-            {{ upstream.requests.toLocaleString() }} req
-            · {{ upstream.errors.toLocaleString() }} err
-            · {{ upstream.avg_latency_ms.toFixed(1) }} ms
-          </strong>
+    <div class="qd-grid" :class="stale ? 'qd-stale' : 'qd-fresh'">
+      <StatCard
+        class="col-3 sm-half" label="Queries" :index="0" :loading="loading" :value="current?.queries ?? 0" :format="formatCount"
+        :delta="queriesDelta.text" :direction="queriesDelta.direction" :compare="compareLabel"
+        :spark="sparks.queries" spark-color="var(--qd-accent)"
+      >
+        {{ formatRate((current?.queries ?? 0) / preset.seconds) }} on average
+        <template v-if="tops"> · {{ formatCount(tops.unique_clients) }} clients</template>
+      </StatCard>
+      <StatCard
+        class="col-3 sm-half" label="Response time · p95" :index="1" :loading="loading" :value="current?.p95_latency_ms ?? 0" :format="formatMs"
+        :delta="latencyDelta.text" :direction="latencyDelta.direction" :tone="tone(latencyDelta, 'down')" :compare="compareLabel"
+        :spark="sparks.latency" spark-color="var(--qd-p95)"
+      >
+        median {{ formatMs(current?.p50_latency_ms) }} · p99 {{ formatMs(current?.p99_latency_ms) }}
+      </StatCard>
+      <StatCard
+        class="col-3 sm-half" label="Cache hit rate" :index="2" :loading="loading" :value="hitRate(current)" :format="value => formatPercent(value)"
+        :delta="hitDelta.text" :direction="hitDelta.direction" :tone="tone(hitDelta, 'up')" :compare="compareLabel"
+        :spark="sparks.hit" spark-color="var(--qd-cache)"
+      >
+        {{ formatCount(current?.cache) }} of {{ formatCount((current?.cache ?? 0) + (current?.upstream ?? 0)) }} forwarded lookups
+      </StatCard>
+      <StatCard
+        class="col-3 sm-half" label="Failure rate" :index="3" :loading="loading" :value="failRate(current)" :format="value => formatPercent(value, 2)"
+        :delta="failDelta.text" :direction="failDelta.direction" :tone="tone(failDelta, 'down')" :compare="compareLabel"
+        :spark="sparks.failures" spark-color="var(--qd-bad-mark)"
+      >
+        {{ formatCount(current?.failures) }} failed · {{ formatCount(current?.nxdomain) }} NXDOMAIN
+      </StatCard>
+
+      <section class="qd-card col-8 qd-rise" style="--i: 4">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Query traffic</h2>
+          <span class="qd-card-sub">queries per {{ rateUnit.name }}, by where the answer came from</span>
+        </header>
+        <div class="qd-card-body">
+          <div v-if="loading" class="qd-skeleton" style="height: 250px" />
+          <TimeChart
+            v-else kind="area" label="Query traffic by answer source" :times="times" :bucket-seconds="frame.width"
+            :series="trafficSeries" :format="formatRateValue" total-label="Total" :note="trafficNote" :height="236"
+          />
         </div>
-        <div v-if="!resolver?.upstreams.length" class="inline-metric"><span>No upstream resolvers configured</span><strong>—</strong></div>
-      </div>
+      </section>
+
+      <section class="qd-card col-4 qd-rise" style="--i: 5">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Answer sources</h2>
+          <span class="qd-card-sub">{{ formatCount(sources.total) }} queries</span>
+        </header>
+        <div class="qd-card-body">
+          <SegmentBar :segments="sources.rows" :format="formatInt" />
+          <table class="sources">
+            <thead><tr><th>Source</th><th>Queries</th><th>Share</th><th>Avg time</th></tr></thead>
+            <tbody>
+              <tr v-for="row in sources.rows" :key="row.key">
+                <td>
+                  <RouterLink :to="{ path: '/queries', query: { ...windowQuery, source: row.key } }" class="source-link" :title="row.hint">
+                    <span class="qd-swatch" :style="{ background: row.color }" />{{ row.label }}
+                  </RouterLink>
+                </td>
+                <td class="num">{{ formatCount(row.value) }}</td>
+                <td class="num">{{ sources.total ? formatPercent(row.value / sources.total) : '—' }}</td>
+                <td class="num">{{ row.value && row.latency !== undefined ? formatMs(row.latency) : '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <footer v-if="cache" class="qd-card-foot cache">
+          <div class="cache-line">
+            <span>Resolver cache</span>
+            <span class="num">{{ formatInt(cache.entries) }} / {{ formatCount(cache.max) }} entries</span>
+          </div>
+          <div class="meter"><span :style="{ width: Math.min(100, cache.entries / Math.max(1, cache.max) * 100) + '%' }" /></div>
+          <div class="cache-line dim">
+            <span>{{ Number.isNaN(lifetimeHit) ? 'No lookups yet' : formatPercent(lifetimeHit) + ' hit rate since restart' }}</span>
+            <span class="num">{{ formatCount(cache.evictions) }} evicted</span>
+          </div>
+        </footer>
+      </section>
+
+      <section class="qd-card col-6 qd-rise" style="--i: 6">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Response time</h2>
+          <span class="qd-card-sub">percentiles, logarithmic scale</span>
+        </header>
+        <div class="qd-card-body">
+          <div v-if="loading" class="qd-skeleton" style="height: 220px" />
+          <TimeChart
+            v-else kind="line" log label="Response time percentiles" :times="times" :bucket-seconds="frame.width"
+            :series="latencySeries" :format="formatMs" :axis-format="formatMsShort" :height="204"
+          />
+        </div>
+      </section>
+
+      <section class="qd-card col-6 qd-rise" style="--i: 7">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Errors</h2>
+          <span class="qd-card-sub">responses that were not NOERROR</span>
+          <div class="qd-card-tools">
+            <RouterLink :to="{ path: '/queries', query: { ...windowQuery, rcode: '!NOERROR' } }" class="qd-link small">View in logs</RouterLink>
+          </div>
+        </header>
+        <div class="qd-card-body">
+          <div v-if="loading" class="qd-skeleton" style="height: 220px" />
+          <TimeChart
+            v-else kind="bar" label="Error responses over time" :times="errorTimes" :bucket-seconds="overview?.bucket_seconds ?? 60"
+            :series="errorSeries" :format="formatCount" total-label="Total" :height="204" empty-text="No errors in this range"
+          />
+        </div>
+      </section>
+
+      <section class="qd-card col-4 qd-rise" style="--i: 8">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Top queried names</h2>
+          <span v-if="tops" class="qd-card-sub">{{ formatCount(tops.unique_domains) }} distinct</span>
+        </header>
+        <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
+          <div v-if="!tops" class="qd-skeleton" style="height: 250px" />
+          <BarList v-else :items="domainItems" :format="formatCount" :total="tops.queries" />
+        </div>
+      </section>
+      <section class="qd-card col-4 qd-rise" style="--i: 9">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Top clients</h2>
+          <span v-if="tops" class="qd-card-sub">{{ formatCount(tops.unique_clients) }} distinct</span>
+        </header>
+        <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
+          <div v-if="!tops" class="qd-skeleton" style="height: 250px" />
+          <BarList v-else :items="clientItems" :format="formatCount" :total="tops.queries" color="var(--qd-upstream)" />
+        </div>
+      </section>
+      <section class="qd-card col-4 qd-rise" style="--i: 10">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Failing lookups</h2>
+          <span class="qd-card-sub">names that most often get an error</span>
+        </header>
+        <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
+          <div v-if="!tops" class="qd-skeleton" style="height: 250px" />
+          <BarList v-else :items="problemItems" :format="formatCount" color="var(--qd-bad-mark)" empty-text="No failing lookups in this range" />
+        </div>
+      </section>
+
+      <section class="qd-card col-6 qd-rise" style="--i: 11">
+        <header class="qd-card-head">
+          <h2 class="qd-card-title">Upstream resolvers</h2>
+          <span class="qd-card-sub">since restart</span>
+          <div class="qd-card-tools"><RouterLink to="/settings/upstreams" class="qd-link small">Manage</RouterLink></div>
+        </header>
+        <div class="qd-card-body flush">
+          <div class="qd-table-wrap">
+            <table class="qd-table">
+              <thead><tr><th>Resolver</th><th>Status</th><th class="right">Requests</th><th class="right">Errors</th><th class="right">Avg time</th></tr></thead>
+              <tbody>
+                <tr v-for="upstream in upstreams" :key="upstream.address">
+                  <td class="mono">{{ upstream.address }}</td>
+                  <td>
+                    <span class="qd-chip" :class="statusTone[upstream.status]" :title="upstream.last_error ? upstream.last_error + ' (' + formatAgo(upstream.last_error_at) + ')' : undefined">
+                      <span class="dot" />{{ statusLabel[upstream.status] }}
+                    </span>
+                  </td>
+                  <td class="right num">{{ formatCount(upstream.requests) }}</td>
+                  <td class="right num">
+                    {{ formatCount(upstream.errors) }}
+                    <span v-if="upstream.requests" class="dim">({{ formatPercent(upstream.errors / upstream.requests) }})</span>
+                  </td>
+                  <td class="right num">{{ upstream.requests ? formatMs(upstream.avg_latency_ms) : '—' }}</td>
+                </tr>
+                <tr v-if="!upstreams.length"><td colspan="5" class="dim">No upstream resolvers configured.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section class="qd-card col-3 lg-half qd-rise" style="--i: 12">
+        <header class="qd-card-head"><h2 class="qd-card-title">Query types</h2></header>
+        <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
+          <div v-if="!tops" class="qd-skeleton" style="height: 120px" />
+          <BarList v-else :items="typeItems" :format="formatCount" :total="tops.queries" color="var(--qd-p99)" />
+        </div>
+      </section>
+      <section class="qd-card col-3 lg-half qd-rise" style="--i: 13">
+        <header class="qd-card-head"><h2 class="qd-card-title">Response codes</h2></header>
+        <div class="qd-card-body" :class="{ 'qd-stale': topsQuery.isPlaceholderData.value }">
+          <div v-if="!tops" class="qd-skeleton" style="height: 120px" />
+          <BarList v-else :items="rcodeItems" :format="formatCount" :total="tops.queries" color="var(--qd-p99)" />
+        </div>
+      </section>
     </div>
-  </section>
+
+    <p class="footnote">{{ footnote }}</p>
+  </div>
 </template>
+
+<style scoped>
+.alerts { display: flex; flex-direction: column; gap: 8px; position: relative; }
+.alerts:empty { display: none; }
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--qd-radius);
+  border: 1px solid transparent;
+  width: 100%;
+}
+.alert.warn { background: var(--qd-warn-soft); border-color: color-mix(in srgb, var(--qd-warn-mark) 35%, transparent); }
+.alert.bad { background: var(--qd-bad-soft); border-color: color-mix(in srgb, var(--qd-bad-mark) 35%, transparent); }
+.alert-icon { width: 20px; height: 20px; flex: none; }
+.alert.warn .alert-icon { color: var(--qd-warn); }
+.alert.bad .alert-icon { color: var(--qd-bad); }
+.alert-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; color: var(--qd-text-2); }
+.alert-text strong { font-size: 13.5px; color: var(--qd-text); }
+.alert-text span { overflow: hidden; text-overflow: ellipsis; }
+.hint { margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: var(--qd-sunken); border: 1px solid var(--qd-border); color: var(--qd-text-2); }
+.small { font-size: 12px; }
+.flush { padding: 6px 0 4px; }
+.flush .qd-table th { background: transparent; }
+.flush .qd-table th:first-child, .flush .qd-table td:first-child { padding-left: 16px; }
+.flush .qd-table th:last-child, .flush .qd-table td:last-child { padding-right: 16px; }
+
+.sources { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 13px; }
+.sources th { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--qd-muted); text-align: right; padding: 0 0 6px 8px; }
+.sources th:first-child { text-align: left; padding-left: 0; }
+.sources td { padding: 6px 0 6px 8px; text-align: right; border-top: 1px solid var(--qd-border); color: var(--qd-text); }
+.sources td:first-child { text-align: left; padding-left: 0; }
+.source-link { display: inline-flex; align-items: center; gap: 8px; color: var(--qd-text); text-decoration: none; border-radius: 4px; }
+.source-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cache { display: flex; flex-direction: column; gap: 6px; }
+.cache-line { display: flex; justify-content: space-between; gap: 8px; color: var(--qd-text-2); }
+.cache-line.dim { color: var(--qd-muted); }
+.meter { height: 6px; border-radius: 99px; background: var(--qd-hover); overflow: hidden; }
+.meter span { display: block; height: 100%; min-width: 2px; border-radius: 99px; background: var(--qd-cache); transition: width .5s var(--qd-ease); }
+.footnote { margin: 0; font-size: 12px; color: var(--qd-dim); }
+@media (max-width: 720px) {
+  .alert { flex-wrap: wrap; }
+  .qd-card-sub { display: none; }
+}
+</style>

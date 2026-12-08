@@ -11,3 +11,6 @@ webassets/dist/*
 # Builds
 /bin/
 coverage.out
+# Test output
+/tests/e2e/screenshots/
+__pycache__/
