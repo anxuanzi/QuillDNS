@@ -38,12 +38,14 @@ flowchart TD
 ## DNS query contract
 
 1. Validate client CIDR and DNS question. Reject unauthorized clients with REFUSED.
-2. Look for a matching locally defined RRset by fully qualified name and type. CNAME is an alias override and conflicts with other types at the same name.
-3. If no local match, consult the bounded positive cache, unless EDNS or DNSSEC-sensitive options require bypass.
+2. Look up the fully qualified name in the local records. If the name holds any enabled record, answer locally: the RRset of the queried type, the name's CNAME (an alias override, which conflicts with other types at the same name), or NOERROR with an empty answer (NODATA) and a synthetic SOA when the name has neither.
+3. If the name is not local, consult the bounded positive cache, unless EDNS or DNSSEC-sensitive options require bypass.
 4. Forward to upstream resolvers in order, retrying truncated UDP replies over TCP.
 5. Emit bounded in-memory telemetry and asynchronous history with no SQL writes on the DNS hot path.
 
-**Split-horizon override semantics:** A local A override for `api.example.com` does not block a public TXT query for that same hostname. This is different from an authoritative DNS zone; it is a purposeful user-facing product policy.
+**Split-horizon override semantics:** a local record makes its *name* local, as Unbound's default `transparent` local zones and CoreDNS's `hosts` plugin do. A local A record for `db.internal.example` means a TXT or AAAA query for that same name gets NODATA from QuillDNS and is never forwarded. Forwarding it would leak the private name, and the public answer, NXDOMAIN, would claim the name does not exist. Clients such as musl's `getaddrinfo` then fail the whole lookup. To override one type of a public name, define every type clients need at that name. Names *below* a local name (`x.db.internal.example`) are not local and still forward; QuillDNS is not an authoritative server for zones.
+
+The NODATA answer carries an SOA owned by the queried name, with server names under the reserved `.invalid` TLD. Its TTL and MINIMUM are the shortest TTL at the name, capped at 60 seconds, so clients negative-cache it per RFC 2308 and see a newly added type soon.
 
 ## Management lifecycle
 

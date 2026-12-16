@@ -136,22 +136,74 @@ func build(items []Record) (*Snapshot, error) {
 	return snap, nil
 }
 func (s *Store) List() []Record { return append([]Record(nil), s.snapshot.Load().Items...) }
-func (s *Store) Lookup(name string, kind uint16) ([]dns.RR, bool) {
-	snap := s.snapshot.Load()
-	types := snap.Index[strings.ToLower(dns.Fqdn(name))]
-	rrsets := types[kind]
-	if len(rrsets) == 0 && kind != dns.TypeCNAME {
+
+// Answer is the local store's reply to one question.
+type Answer struct {
+	// Records is the RRset of the queried type, or the CNAME at the name,
+	// which answers every type.
+	Records []dns.RR
+	// Exists reports that the name holds at least one enabled record. Exists
+	// with no Records is NODATA: the name is local but has no RRset of the
+	// queried type, and the question must not be forwarded.
+	Exists bool
+	// MinTTL is the lowest TTL among the records at the name. It is set only
+	// for NODATA, where it bounds how long the empty answer may be cached.
+	MinTTL uint32
+}
+
+// Answer looks up one question in a single snapshot. A name is local when it
+// holds any enabled record; names below it are not.
+func (s *Store) Answer(name string, kind uint16) Answer {
+	types, exists := s.snapshot.Load().Index[strings.ToLower(dns.Fqdn(name))]
+	if !exists {
+		return Answer{}
+	}
+	var rrsets []Record
+	switch {
+	case kind == dns.TypeANY:
+		rrsets = allRRsets(types)
+	case len(types[kind]) > 0:
+		rrsets = types[kind]
+	case kind != dns.TypeCNAME:
 		rrsets = types[dns.TypeCNAME]
 	}
 	if len(rrsets) == 0 {
-		return nil, false
+		answer := Answer{Exists: true, MinTTL: ^uint32(0)}
+		for _, rrset := range types {
+			for _, r := range rrset {
+				answer.MinTTL = min(answer.MinTTL, r.TTL)
+			}
+		}
+		return answer
 	}
 	ans := make([]dns.RR, 0, len(rrsets))
 	for _, r := range rrsets {
 		rr, _ := r.RR()
 		ans = append(ans, rr)
 	}
-	return ans, true
+	return Answer{Records: ans, Exists: true}
+}
+
+// allRRsets flattens every RRset at a name, ordered by type, for ANY.
+func allRRsets(types map[uint16][]Record) []Record {
+	kinds := make([]uint16, 0, len(types))
+	for kind := range types {
+		kinds = append(kinds, kind)
+	}
+	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
+	var out []Record
+	for _, kind := range kinds {
+		out = append(out, types[kind]...)
+	}
+	return out
+}
+
+// Lookup returns the local RRset (or CNAME) for a name and type, and whether
+// there is one. It does not distinguish an unknown name from NODATA; the
+// resolver uses Answer for that.
+func (s *Store) Lookup(name string, kind uint16) ([]dns.RR, bool) {
+	answer := s.Answer(name, kind)
+	return answer.Records, len(answer.Records) > 0
 }
 
 // Save creates the record, or replaces the stored record with the same ID.

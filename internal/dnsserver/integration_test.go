@@ -90,6 +90,12 @@ func TestUDPAndTCPResolutionEndToEnd(t *testing.T) {
 		if resp.Rcode != dns.RcodeSuccess {
 			t.Fatalf("unexpected rcode %d", resp.Rcode)
 		}
+		if tc.want == "" {
+			// A type the local name lacks is NODATA with an SOA, answered here.
+			if len(resp.Answer) != 0 || len(resp.Ns) != 1 || resp.Ns[0].Header().Rrtype != dns.TypeSOA {
+				t.Fatalf("%s %s: want NODATA with SOA, got %v", tc.name, dns.TypeToString[tc.kind], resp)
+			}
+		}
 		if tc.want != "" {
 			if len(resp.Answer) == 0 {
 				t.Fatalf("missing %s answer", tc.name)
@@ -102,7 +108,8 @@ func TestUDPAndTCPResolutionEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	if upstreamCalls.Load() != 2 {
+	// Only else.example.test is forwarded; api.example.test is local for every type.
+	if upstreamCalls.Load() != 1 {
 		t.Fatalf("unexpected upstream count: %d", upstreamCalls.Load())
 	}
 	q := new(dns.Msg)
@@ -113,7 +120,7 @@ func TestUDPAndTCPResolutionEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if upstreamCalls.Load() != 2 {
+	if upstreamCalls.Load() != 1 {
 		t.Fatalf("expected cache hit; upstream count %d", upstreamCalls.Load())
 	}
 }
