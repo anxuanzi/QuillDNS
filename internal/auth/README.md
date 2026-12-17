@@ -4,7 +4,7 @@ This package is the control-plane authorization boundary. It is independent of D
 
 ## Password
 
-Set `QUILLDNS_PASSWORD` to require a single shared password. `GET /auth/login` serves a small sign-in form; a correct password creates the same opaque, HttpOnly, SameSite=Lax session cookie as OIDC, lasting seven days. Cookies are Secure when the request arrived over HTTPS, directly or via a proxy that sets `X-Forwarded-Proto: https`. Each wrong password is delayed by one second and checks are serialized, which keeps guessing slow. The password is compared by SHA-256 digest in constant time and never logged. Sessions are in memory only.
+Set `QUILLDNS_PASSWORD` to require a single shared password. The console's own `/login` page asks for it and posts it as JSON to `POST /auth/login`; a correct password creates the same opaque, HttpOnly, SameSite=Lax session cookie as OIDC, lasting seven days. Cookies are Secure when the request arrived over HTTPS, directly or via a proxy that sets `X-Forwarded-Proto: https`. Each wrong password is delayed by one second and checks are serialized, which keeps guessing slow. The password is compared by SHA-256 digest in constant time and never logged. Sessions are in memory only. Signed out, page loads go to `/login?next=<page>` and API calls (including `/metrics`) get a JSON 401, which sends the console back to sign in. The sign-in page and the console's static assets (`/assets/`, `/brand/`) are served without a session; they hold no data.
 
 ## OpenID Connect
 

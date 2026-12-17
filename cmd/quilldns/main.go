@@ -151,6 +151,13 @@ func main() {
 	mux.Handle("/api/", api)
 	mux.Handle("GET /metrics", api)
 	mux.Handle("/", webassets.Handler())
+	if authMode != "password" {
+		// /login is the password form; with no password there is nothing to
+		// sign in to there, so it leads into the console (OIDC signs in first).
+		mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+		})
+	}
 	var handler http.Handler = mux
 	if authenticator != nil {
 		authenticator.Routes(mux)

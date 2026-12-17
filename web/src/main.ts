@@ -7,13 +7,18 @@ import { createPinia } from 'pinia'
 import { PiniaColada } from '@pinia/colada'
 import ui from '@nuxt/ui/vue-plugin'
 import App from './App.vue'
+import LoginApp from './features/login/LoginApp.vue'
 import { router } from './router'
 
 initializeColorMode()
 
-const app = createApp(App)
+// The sign-in page is reached only by a full page load (the server or an
+// expired session sends the browser there), so it stands alone: no shell,
+// and none of the console's data requests, which would all be refused.
+const signingIn = window.location.pathname === '/login'
+const app = createApp(signingIn ? LoginApp : App)
 app.use(createPinia())
 app.use(PiniaColada)
-app.use(router)
+if (!signingIn) app.use(router)
 app.use(ui)
 app.mount('#app')

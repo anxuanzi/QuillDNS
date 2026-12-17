@@ -1,6 +1,7 @@
 package records
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -61,5 +62,17 @@ func TestDuplicateActiveRRRejected(t *testing.T) {
 	r.ID = "b"
 	if err = s.Save(r); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected conflict, got %v", err)
+	}
+}
+
+func TestEmptyStoreListsAsEmptyJSONArray(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	raw, err := json.Marshal(s.List())
+	if err != nil || string(raw) != "[]" {
+		t.Fatalf("empty store lists as %s (%v), want []", raw, err)
 	}
 }

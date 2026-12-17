@@ -236,5 +236,5 @@ func (m *Manager) prune(now time.Time) {
 	}
 }
 func (m *Manager) Guard(next http.Handler) http.Handler {
-	return guard(func(r *http.Request) bool { _, ok := m.session(r); return ok }, next)
+	return guard(func(r *http.Request) bool { _, ok := m.session(r); return ok }, "/auth/login", next)
 }

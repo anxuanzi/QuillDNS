@@ -131,7 +131,7 @@ async function signOut() {
   }
 }
 const userItems = computed(() => [[
-  { label: session.value?.email ?? session.value?.subject ?? 'Signed in', type: 'label' as const },
+  { label: session.value?.email ?? session.value?.subject ?? (session.value?.mode === 'password' ? 'Signed in with password' : 'Signed in'), type: 'label' as const },
   { label: 'Access settings', icon: 'i-lucide-shield', onSelect: () => router.push('/settings/access') },
   { label: 'Sign out', icon: 'i-lucide-log-out', onSelect: signOut }
 ]])

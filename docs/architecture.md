@@ -53,7 +53,7 @@ Record writes validate the full prospective set, persist through embedded SQLite
 
 ## Authentication and private-network defaults
 
-Management and the DNS listener default to loopback, with loopback client CIDRs. Management may bind to any interface; set `QUILLDNS_PASSWORD`, or configure OIDC behind an HTTPS reverse proxy, to require sign-in. Explicitly allow trusted client CIDRs when serving a private subnet. Never expose unrestricted recursive DNS to the internet.
+The DNS listener defaults to loopback, with loopback client CIDRs. Management listens on all interfaces by default; set `QUILLDNS_PASSWORD`, or configure OIDC behind an HTTPS reverse proxy, to require sign-in. Explicitly allow trusted client CIDRs when serving a private subnet. Never expose unrestricted recursive DNS to the internet.
 
 ## Current limitations / release blockers
 

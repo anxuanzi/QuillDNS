@@ -1,5 +1,6 @@
 # QuillDNS self-contained Linux deployment: pull from GHCR; no local build needed.
-# Defaults to loopback only. For LAN DNS or remote UI access, see README.md.
+# The console is open on port 8080 (set QUILLDNS_PASSWORD to require sign-in);
+# DNS is loopback-only by default. For LAN DNS, see README.md.
 services:
   quilldns:
     image: ghcr.io/anxuanzi/quilldns:${QUILLDNS_IMAGE_TAG:-edge}
@@ -27,7 +28,7 @@ services:
     environment:
       QUILLDNS_DATA_PATH: /data/quilldns.db
       QUILLDNS_DNS_LISTEN: ${QUILLDNS_DNS_LISTEN:-127.0.0.1:1053}
-      QUILLDNS_HTTP_LISTEN: ${QUILLDNS_HTTP_LISTEN:-127.0.0.1:8080}
+      QUILLDNS_HTTP_LISTEN: ${QUILLDNS_HTTP_LISTEN:-0.0.0.0:8080}
       QUILLDNS_UPSTREAMS: ${QUILLDNS_UPSTREAMS:-1.1.1.1:53,8.8.8.8:53}
       QUILLDNS_ALLOW_NETWORKS: ${QUILLDNS_ALLOW_NETWORKS:-127.0.0.0/8,::1/128}
       QUILLDNS_LOG_RETENTION_DAYS: ${QUILLDNS_LOG_RETENTION_DAYS:-7}
