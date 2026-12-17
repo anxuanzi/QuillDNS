@@ -321,7 +321,8 @@ async function signOut() {
                 <dt>Console sign-in</dt>
                 <dd>
                   <template v-if="system?.runtime.auth_mode === 'oidc'"><span class="qd-chip good"><span class="dot" />Single sign-on (OIDC)</span></template>
-                  <template v-else><span class="qd-chip warn"><span class="dot" />No sign-in</span><span class="muted">Only reachable on this machine unless you put a proxy in front.</span></template>
+                  <template v-else-if="system?.runtime.auth_mode === 'password'"><span class="qd-chip good"><span class="dot" />Password</span><UButton v-if="session?.authenticated" color="neutral" variant="outline" size="xs" icon="i-lucide-log-out" @click="signOut">Sign out</UButton></template>
+                  <template v-else><span class="qd-chip warn"><span class="dot" />No sign-in</span><span class="muted">Anyone who can reach this address can manage it. Set QUILLDNS_PASSWORD to require a password.</span></template>
                 </dd>
               </div>
               <div v-if="session?.authenticated && (session.email || session.subject)">

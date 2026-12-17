@@ -12,7 +12,7 @@ Please use [GitHub's private vulnerability reporting](https://github.com/anxuanz
 
 ## Deployment security
 
-- Management without OIDC must remain bound to loopback. Access remotely through trusted private tunnels.
+- Management without sign-in is open to anyone who can reach its listener. When binding beyond loopback, set `QUILLDNS_PASSWORD` or configure OIDC, and use HTTPS outside a trusted LAN.
 - When OIDC is enabled, configure HTTPS termination, a matching public URL, a trusted identity provider, and preferably an email allowlist.
 - DNS client access must be restricted to trusted networks using both `--allow-networks` and firewall policies.
 - Never use `0.0.0.0/0` or `::/0` on an internet-reachable recursive resolver.

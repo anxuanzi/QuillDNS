@@ -37,7 +37,7 @@ WORKDIR /data
 USER nonroot:nonroot
 
 # Safe defaults for Linux host-network containers. Override with QUILLDNS_* variables.
-# HTTP and DNS remain loopback-only unless the operator explicitly opts in.
+# HTTP and DNS stay on loopback unless the operator opts in; QUILLDNS_PASSWORD enables sign-in.
 ENV QUILLDNS_DATA_PATH=/data/quilldns.db \
     QUILLDNS_DNS_LISTEN=127.0.0.1:1053 \
     QUILLDNS_HTTP_LISTEN=127.0.0.1:8080 \

@@ -226,9 +226,25 @@ The default DNS listener is loopback-only. To answer requests from a private sub
 
 Firewall filtering is recommended in addition to the built-in CIDR policy. Never permit unrestricted recursion from the public internet.
 
-### Optional OIDC login
+### Management UI access and sign-in
 
-Without OIDC, the management server intentionally remains **loopback-only**. To enable remote management, configure an OIDC provider and place QuillDNS behind a trusted HTTPS reverse proxy:
+The management UI listens on loopback by default. To reach it from other machines, bind it to a LAN address or all interfaces, for example `QUILLDNS_HTTP_LISTEN=0.0.0.0:8080`. Sign-in is optional: without it, anyone who can reach that address can manage QuillDNS.
+
+#### Password sign-in
+
+The simplest option for a home network is a single shared password:
+
+```bash
+export QUILLDNS_PASSWORD='choose-a-long-password'
+
+./quilldns -http 0.0.0.0:8080
+```
+
+Every page and API call then requires signing in; the health check stays open. Sessions last seven days and are kept in memory, so a restart signs you out. The password travels in plain HTTP unless you put QuillDNS behind an HTTPS reverse proxy, which is fine on a trusted home LAN but not across the internet.
+
+#### Optional OIDC login
+
+For single sign-on, configure an OIDC provider instead of a password (set one or the other, not both) and place QuillDNS behind a trusted HTTPS reverse proxy:
 
 ```bash
 export QUILLDNS_OIDC_ISSUER='https://id.example.com/realms/home'

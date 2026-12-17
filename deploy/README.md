@@ -47,7 +47,9 @@ All DNS server settings accept environment variables. **Explicit CLI flags win o
 
 Query history is pruned hourly against **both** limits, so logging can never grow without bound even under heavy query load. Both can also be changed at runtime in the console (Settings → Query log storage); a retention saved there is stored in the database and takes precedence over these variables until it is reset there.
 
-Optional OIDC (all values must be configured consistently):
+Optional password sign-in: `QUILLDNS_PASSWORD`. When set, the UI and API require this password.
+
+Optional OIDC instead of a password (all values must be configured consistently):
 
 - `QUILLDNS_OIDC_ISSUER`
 - `QUILLDNS_OIDC_CLIENT_ID`
@@ -91,11 +93,11 @@ The `docker run` example above binds loopback `:1053` (unprivileged) and needs n
 
 #### Container health checks
 
-The image is distroless (no shell, no curl/wget), so the compose file uses the binary itself: `quilldns -healthcheck http://127.0.0.1:8080/api/v1/health` exits 0 when the management API reports healthy and non-zero otherwise. Compose restarts an unhealthy container according to `restart: unless-stopped`. If you override `QUILLDNS_HTTP_LISTEN`, update the healthcheck URL to match. The health endpoint is exempt from OIDC, so the probe works with authentication enabled.
+The image is distroless (no shell, no curl/wget), so the compose file uses the binary itself: `quilldns -healthcheck http://127.0.0.1:8080/api/v1/health` exits 0 when the management API reports healthy and non-zero otherwise. Compose restarts an unhealthy container according to `restart: unless-stopped`. If you override `QUILLDNS_HTTP_LISTEN`, update the healthcheck URL to match. The health endpoint is exempt from sign-in, so the probe works with authentication enabled.
 
-### Remote management / OIDC
+### Remote management
 
-QuillDNS deliberately rejects an unauthenticated management listener bound to `0.0.0.0` or another non-loopback interface. For remote admin access, configure OIDC, put a trusted HTTPS reverse proxy in front of the management API, and use an allowlist of permitted identities. See [authentication](../internal/auth/README.md).
+Set `QUILLDNS_HTTP_LISTEN=0.0.0.0:8080` (or a LAN address) to open the UI to your network. Without sign-in, anyone who can reach it can manage QuillDNS; set `QUILLDNS_PASSWORD` to require a password. For single sign-on instead, configure OIDC, put a trusted HTTPS reverse proxy in front of the management API, and use an allowlist of permitted identities. See [authentication](../internal/auth/README.md).
 
 ## Upgrades and rollback
 
