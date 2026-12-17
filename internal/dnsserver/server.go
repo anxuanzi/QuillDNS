@@ -196,6 +196,26 @@ func cacheTTL(r *dns.Msg) uint32 {
 	}
 	return 0
 }
+
+// noDataSOA builds the authority record for a local NODATA answer. Resolvers
+// negative-cache NODATA only when an SOA comes with it (RFC 2308), for the
+// lower of its TTL and MINIMUM. Both are the shortest TTL at the name, capped
+// like upstream negative answers, so adding the missing type shows up soon.
+// The owner is the name itself, which keeps it in bailiwick for any question;
+// the server names use the reserved .invalid TLD because there is no zone.
+func noDataSOA(name string, ttl uint32) *dns.SOA {
+	ttl = min(ttl, maxNegativeTTL)
+	return &dns.SOA{
+		Hdr:     dns.RR_Header{Name: dns.Fqdn(name), Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: ttl},
+		Ns:      "quilldns.invalid.",
+		Mbox:    "hostmaster.quilldns.invalid.",
+		Serial:  1,
+		Refresh: 3600,
+		Retry:   600,
+		Expire:  86400,
+		Minttl:  ttl,
+	}
+}
 func respond(req *dns.Msg, rcode int) *dns.Msg {
 	r := new(dns.Msg)
 	r.SetRcode(req, rcode)
@@ -227,9 +247,16 @@ func (s *Server) resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, string) {
 		return respond(req, dns.RcodeFormatError), "error"
 	}
 	q := req.Question[0]
-	if rr, ok := s.Records.Lookup(q.Name, q.Qtype); ok {
+	// A name that holds any local record is answered here for every type, as
+	// Unbound's transparent local zones and CoreDNS's hosts plugin do. A type
+	// the name lacks is NODATA; forwarding it would leak the private name and
+	// let a public upstream call a name QuillDNS holds NXDOMAIN.
+	if local := s.Records.Answer(q.Name, q.Qtype); local.Exists {
 		response := respond(req, dns.RcodeSuccess)
-		response.Answer = rr
+		response.Answer = local.Records
+		if len(local.Records) == 0 {
+			response.Ns = []dns.RR{noDataSOA(q.Name, local.MinTTL)}
+		}
 		// Local DNS overrides are unsigned. Never convey upstream validation of synthetic answers.
 		response.AuthenticatedData = false
 		if edns := req.IsEdns0(); edns != nil {

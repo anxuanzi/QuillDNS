@@ -84,6 +84,7 @@ const verdict = computed(() => {
   if (!answer) return null
   if (answer.rcode === 'NXDOMAIN') return { tone: 'warn', icon: 'i-lucide-circle-help', title: 'This name does not exist', text: 'No local record matches and the upstream resolvers say there is no such domain.' }
   if (answer.rcode !== 'NOERROR') return { tone: 'bad', icon: 'i-lucide-triangle-alert', title: 'The lookup failed (' + answer.rcode + ')', text: 'The upstream resolvers refused, failed or timed out. Check their health in Settings.' }
+  if (!answer.answers.length && answer.source === 'local') return { tone: 'warn', icon: 'i-lucide-circle-dashed', title: 'This name is local, but has no ' + answer.type + ' record', text: 'QuillDNS holds this name, so it answered with an empty result (NODATA) and did not ask upstream. Add a ' + answer.type + ' record here if clients need one.' }
   if (!answer.answers.length) return { tone: 'warn', icon: 'i-lucide-circle-dashed', title: 'The name exists, but has no ' + answer.type + ' records', text: 'This is an empty answer (NODATA). Clients asking for ' + answer.type + ' get nothing; other record types may still resolve.' }
   if (answer.source === 'local') return { tone: 'good', icon: 'i-lucide-circle-check', title: 'Answered by a local record', text: 'QuillDNS answered this itself; nothing was sent upstream.' }
   if (answer.source === 'cache') return { tone: 'good', icon: 'i-lucide-circle-check', title: 'Answered from the resolver cache', text: 'A recent upstream answer was reused. Flush the cache in Settings to force a fresh lookup.' }

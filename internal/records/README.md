@@ -7,7 +7,7 @@ A, AAAA, CNAME, TXT, MX, SRV, PTR and CAA. The same name may have multiple disti
 
 `Store.Apply` validates a set of upserts and deletes together, writes them in one transaction and publishes one new snapshot, so a bulk edit or an import is all-or-nothing and resolvers never see half of it.
 
-A local answer overrides the public upstream for that *name and type*. Other types at the same name still forward publicly. Wildcards and full authoritative DNS zones require dedicated semantics and are not supported in this release.
+A local record makes its *name* local. `Store.Answer` reports the RRset of the queried type, the name's CNAME, or, when the name holds neither, that the name exists with no data (NODATA), together with the shortest TTL at the name. Unknown names, names that hold only disabled records, and names below a local name are not local. `ANY` returns every local RRset at the name, ordered by type. Wildcards and full authoritative DNS zones require dedicated semantics and are not supported in this release.
 
 ## Storage
 The `--data` parameter is an SQLite database path, by default `./data/quilldns.db`. Do not point it at the obsolete pre-SQLite JSON file. Run backup commands using SQLite's backup API or stop the service before copying the database with its WAL files.
