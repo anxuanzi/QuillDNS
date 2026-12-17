@@ -47,7 +47,7 @@ Add, edit, and remove **A, AAAA, CNAME, TXT, MX, SRV, PTR, and CAA** records fro
 Searchable query history with server-side pagination, top domains and clients, cache activity, per-upstream health, latency percentiles, and a built-in Prometheus endpoint.
 
 ### 📦 One deployable service
-An embedded Vue 3 SPA, SQLite storage, optional OIDC login, and no external runtime services.
+An embedded Vue 3 SPA, SQLite storage, optional password or OIDC login, and no external runtime services.
 
 </td>
 </tr>
@@ -71,7 +71,7 @@ An embedded Vue 3 SPA, SQLite storage, optional OIDC login, and no external runt
 
 ## Quick start
 
-The simplest way to explore QuillDNS is on your own machine, with DNS and the management UI both bound to loopback.
+The simplest way to explore QuillDNS is on your own machine. DNS is bound to loopback; the management UI listens on port 8080 on every interface, so set `QUILLDNS_PASSWORD` if others share your network.
 
 ### Option A — Pull the prebuilt Docker image (Linux)
 
@@ -83,7 +83,7 @@ curl -fsSLo compose.yaml https://raw.githubusercontent.com/anxuanzi/QuillDNS/mai
 docker compose up -d
 ```
 
-Open **http://127.0.0.1:8080** on the Docker host. DNS listens on **127.0.0.1:1053** (UDP/TCP). All settings and query history persist in the named Docker volume.
+Open **http://127.0.0.1:8080** on the Docker host, or `http://<host-ip>:8080` from another machine. DNS listens on **127.0.0.1:1053** (UDP/TCP). All settings and query history persist in the named Docker volume.
 
 ```bash
 docker compose pull             # fetch a newer image
@@ -93,7 +93,7 @@ docker compose logs -f          # inspect resolver logs
 
 <sub>Default image: `ghcr.io/anxuanzi/quilldns:edge` (tested main-branch builds). Stable `:latest` and semver tags are reserved for versioned releases. GHCR packages may initially be private; package owners must enable Public visibility for anonymous pulls.</sub>
 
-> **Safety:** The default Linux host-network deployment is loopback-only, with no public recursive DNS or remote management. To serve your LAN, configure explicit client CIDRs and a private-interface listener. See [Docker deployment and environment variables](deploy/README.md).
+> **Safety:** By default DNS is loopback-only, with no public recursive DNS, and the management UI is open on port 8080 without sign-in. Set `QUILLDNS_PASSWORD` to require one. To serve DNS to your LAN, configure explicit client CIDRs and a private-interface listener. See [Docker deployment and environment variables](deploy/README.md).
 
 ### Option B — Go + Bun
 
@@ -198,11 +198,12 @@ The Go server now supports `QUILLDNS_*` environment variables for containerized 
 |:--|:--|:--|
 | `QUILLDNS_DATA_PATH` | `/data/quilldns.db` | SQLite configuration and query-history storage |
 | `QUILLDNS_DNS_LISTEN` | `127.0.0.1:1053` | DNS UDP/TCP listener |
-| `QUILLDNS_HTTP_LISTEN` | `127.0.0.1:8080` | Embedded management UI + API |
+| `QUILLDNS_HTTP_LISTEN` | `0.0.0.0:8080` | Embedded management UI + API |
 | `QUILLDNS_ALLOW_NETWORKS` | `127.0.0.0/8,::1/128` | Permitted DNS client subnets |
 | `QUILLDNS_UPSTREAMS` | `1.1.1.1:53,8.8.8.8:53` | Comma-separated fallback resolvers |
 | `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep logged queries before they are removed automatically (1–365) |
 | `QUILLDNS_LOG_MAX_ROWS` | `5000000` | Safety limit on logged rows, about 1 GB on disk (1,000–50,000,000) |
+| `QUILLDNS_PASSWORD` | unset | Password required to open the management UI; unset means no sign-in |
 
 Logged queries are kept for 7 days and then removed automatically. Both limits can be changed without a restart under **Settings → Query log storage**, where the log can also be cleared on demand; a retention saved there takes precedence over these variables.
 
@@ -226,9 +227,25 @@ The default DNS listener is loopback-only. To answer requests from a private sub
 
 Firewall filtering is recommended in addition to the built-in CIDR policy. Never permit unrestricted recursion from the public internet.
 
-### Optional OIDC login
+### Management UI access and sign-in
 
-Without OIDC, the management server intentionally remains **loopback-only**. To enable remote management, configure an OIDC provider and place QuillDNS behind a trusted HTTPS reverse proxy:
+The management UI listens on all interfaces by default (`QUILLDNS_HTTP_LISTEN=0.0.0.0:8080`); set `127.0.0.1:8080` to keep it on the machine. Sign-in is optional: without it, anyone who can reach that address can manage QuillDNS.
+
+#### Password sign-in
+
+The simplest option for a home network is a single shared password:
+
+```bash
+export QUILLDNS_PASSWORD='choose-a-long-password'
+
+./quilldns
+```
+
+Every page and API call then requires signing in; the health check stays open, and `/metrics` needs a signed-in session too. Sessions last seven days and are kept in memory, so a restart signs you out. The password travels in plain HTTP unless you put QuillDNS behind an HTTPS reverse proxy, which is fine on a trusted home LAN but not across the internet.
+
+#### Optional OIDC login
+
+For single sign-on, configure an OIDC provider instead of a password (set one or the other, not both) and place QuillDNS behind a trusted HTTPS reverse proxy:
 
 ```bash
 export QUILLDNS_OIDC_ISSUER='https://id.example.com/realms/home'

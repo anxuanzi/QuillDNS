@@ -135,7 +135,10 @@ func build(items []Record) (*Snapshot, error) {
 	})
 	return snap, nil
 }
-func (s *Store) List() []Record { return append([]Record(nil), s.snapshot.Load().Items...) }
+
+// List returns a copy of every record. It is never nil, so an empty store
+// is served as an empty JSON list rather than null.
+func (s *Store) List() []Record { return append([]Record{}, s.snapshot.Load().Items...) }
 
 // Answer is the local store's reply to one question.
 type Answer struct {

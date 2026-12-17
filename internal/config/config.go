@@ -14,7 +14,7 @@ import (
 
 const (
 	DefaultDataPath      = "./data/quilldns.db"
-	DefaultHTTPListen    = "127.0.0.1:8080"
+	DefaultHTTPListen    = "0.0.0.0:8080"
 	DefaultDNSListen     = "127.0.0.1:1053"
 	DefaultUpstreams     = "1.1.1.1:53,8.8.8.8:53"
 	DefaultAllowNetworks = "127.0.0.0/8,::1/128"

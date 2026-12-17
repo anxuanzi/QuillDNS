@@ -207,11 +207,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const timedOut = cause instanceof DOMException && cause.name === 'TimeoutError'
     throw new ApiError(timedOut ? 'The server took too long to answer' : 'Cannot reach the QuillDNS server', 0)
   }
+  if (response.status === 401) signIn()
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
     throw new ApiError(body.error ?? 'Request failed (' + response.status + ')', response.status)
   }
   return (response.status === 204 ? undefined : response.json()) as T
+}
+
+/**
+ * Sends the browser to sign in when the session is missing or has expired,
+ * coming back to this page afterwards. Only an enabled sign-in answers 401.
+ */
+function signIn() {
+  const here = window.location.pathname + window.location.search
+  window.location.assign('/login' + (here === '/' ? '' : '?next=' + encodeURIComponent(here)))
+}
+
+/** The page to open after signing in: a path on this site, never another one. */
+export function safeNext(next: string | null): string {
+  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '/'
 }
 
 function search(params: Record<string, string | number | boolean | undefined>, skip: string[] = []): string {
@@ -235,6 +250,21 @@ export const api = {
   health: () => request<{ status: string, version: string }>('/health'),
   system: () => request<SystemInfo>('/system'),
   session: () => request<Session>('/session'),
+  login: async (password: string) => {
+    let response: Response
+    try {
+      response = await fetch('/auth/login', {
+        method: 'POST', body: JSON.stringify({ password }), credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000)
+      })
+    } catch {
+      throw new ApiError('Cannot reach the QuillDNS server', 0)
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new ApiError(body.error ?? 'Sign-in failed (' + response.status + ')', response.status)
+    }
+  },
   logout: async () => {
     const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' })
     if (!response.ok) throw new ApiError('Unable to sign out', response.status)

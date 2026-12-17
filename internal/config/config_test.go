@@ -15,8 +15,10 @@ func TestSafeDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.HTTPListen != "127.0.0.1:8080" || got.DNSListen != "127.0.0.1:1053" {
-		t.Fatalf("defaults must bind to loopback: %+v", got)
+	// The console is open to the network by default; DNS stays on loopback
+	// until the operator chooses which clients may use it.
+	if got.HTTPListen != "0.0.0.0:8080" || got.DNSListen != "127.0.0.1:1053" {
+		t.Fatalf("unexpected default listeners: %+v", got)
 	}
 	if got.DataPath != DefaultDataPath || got.AllowNetworks != DefaultAllowNetworks {
 		t.Fatalf("unexpected defaults: %+v", got)

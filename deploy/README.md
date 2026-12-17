@@ -14,7 +14,7 @@ curl -fsSLo compose.yaml https://raw.githubusercontent.com/anxuanzi/QuillDNS/mai
 docker compose up -d
 ```
 
-Open **http://127.0.0.1:8080** on the Docker host and use `dig @127.0.0.1 -p 1053 example.org`.
+Open **http://127.0.0.1:8080** on the Docker host (or `http://<host-ip>:8080` from another machine) and use `dig @127.0.0.1 -p 1053 example.org`.
 
 The image is `ghcr.io/anxuanzi/quilldns:edge` (newest verified main build, also published as `:main`). Versioned tags appear when a `vX.Y.Z` release is published. If the package cannot be pulled anonymously, its GHCR package owner must set **Package settings → Change visibility → Public**. GitHub currently creates new packages as private unless made public.
 
@@ -39,15 +39,16 @@ All DNS server settings accept environment variables. **Explicit CLI flags win o
 | --- | --- | --- |
 | `QUILLDNS_DATA_PATH` | `/data/quilldns.db` | SQLite config database (query logs live alongside it) |
 | `QUILLDNS_DNS_LISTEN` | `127.0.0.1:1053` | DNS UDP/TCP bind address |
-| `QUILLDNS_HTTP_LISTEN` | `127.0.0.1:8080` | Embedded Vue UI + REST API bind address |
+| `QUILLDNS_HTTP_LISTEN` | `0.0.0.0:8080` | Embedded Vue UI + REST API bind address |
 | `QUILLDNS_UPSTREAMS` | `1.1.1.1:53,8.8.8.8:53` | Comma-separated public DNS upstreams |
 | `QUILLDNS_ALLOW_NETWORKS` | `127.0.0.0/8,::1/128` | Allowed DNS client CIDRs |
 | `QUILLDNS_LOG_RETENTION_DAYS` | `7` | Days to keep logged queries before they are removed automatically (1–365) |
 | `QUILLDNS_LOG_MAX_ROWS` | `5000000` | Safety limit on logged rows, about 1 GB on disk (1,000–50,000,000) |
+| `QUILLDNS_PASSWORD` | unset | Password required to open the UI and API; unset means no sign-in |
 
 Query history is pruned hourly against **both** limits, so logging can never grow without bound even under heavy query load. Both can also be changed at runtime in the console (Settings → Query log storage); a retention saved there is stored in the database and takes precedence over these variables until it is reset there.
 
-Optional OIDC (all values must be configured consistently):
+Optional OIDC instead of a password (all values must be configured consistently):
 
 - `QUILLDNS_OIDC_ISSUER`
 - `QUILLDNS_OIDC_CLIENT_ID`
@@ -91,11 +92,11 @@ The `docker run` example above binds loopback `:1053` (unprivileged) and needs n
 
 #### Container health checks
 
-The image is distroless (no shell, no curl/wget), so the compose file uses the binary itself: `quilldns -healthcheck http://127.0.0.1:8080/api/v1/health` exits 0 when the management API reports healthy and non-zero otherwise. Compose restarts an unhealthy container according to `restart: unless-stopped`. If you override `QUILLDNS_HTTP_LISTEN`, update the healthcheck URL to match. The health endpoint is exempt from OIDC, so the probe works with authentication enabled.
+The image is distroless (no shell, no curl/wget), so the compose file uses the binary itself: `quilldns -healthcheck http://127.0.0.1:8080/api/v1/health` exits 0 when the management API reports healthy and non-zero otherwise. Compose restarts an unhealthy container according to `restart: unless-stopped`. If you override `QUILLDNS_HTTP_LISTEN`, update the healthcheck URL to match. The health endpoint is exempt from sign-in, so the probe works with authentication enabled.
 
-### Remote management / OIDC
+### Remote management
 
-QuillDNS deliberately rejects an unauthenticated management listener bound to `0.0.0.0` or another non-loopback interface. For remote admin access, configure OIDC, put a trusted HTTPS reverse proxy in front of the management API, and use an allowlist of permitted identities. See [authentication](../internal/auth/README.md).
+The UI listens on all interfaces by default (`QUILLDNS_HTTP_LISTEN=0.0.0.0:8080`); set `127.0.0.1:8080` to keep it on the host. Without sign-in, anyone who can reach it can manage QuillDNS; set `QUILLDNS_PASSWORD` to require a password. For single sign-on instead, configure OIDC, put a trusted HTTPS reverse proxy in front of the management API, and use an allowlist of permitted identities. See [authentication](../internal/auth/README.md).
 
 ## Upgrades and rollback
 

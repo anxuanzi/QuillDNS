@@ -149,6 +149,8 @@ button:not(:disabled), [role="button"]:not([aria-disabled="true"]), [role="optio
 button:disabled { cursor: not-allowed; }
 ::selection { background: var(--qd-accent-ring); }
 :focus-visible { outline: 2px solid var(--qd-accent); outline-offset: 2px; border-radius: 4px; }
+/* A field with an error keeps its error colour while focused. */
+[aria-invalid="true"]:focus-visible { outline-color: var(--qd-bad-mark); }
 /* An item in an open menu is already marked by its highlight. */
 [role="option"]:focus-visible, [role="menuitem"]:focus-visible, [role="menuitemcheckbox"]:focus-visible, [role="menuitemradio"]:focus-visible { outline: none; }
 

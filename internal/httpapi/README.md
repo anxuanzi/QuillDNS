@@ -72,4 +72,4 @@ POST /api/v1/queries/purge
 
 Per-minute statistics (the dashboard's charts and totals) are kept unless `statistics` is set. DNS records, settings and the resolver cache are never affected.
 
-Management operates only on loopback unless OIDC is configured. All mutating endpoints require same-origin browser requests, and settings are written to SQLite before being applied.
+Management listens on all interfaces by default; set a password or OIDC to require sign-in. All mutating endpoints require same-origin browser requests, and settings are written to SQLite before being applied.

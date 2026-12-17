@@ -236,19 +236,5 @@ func (m *Manager) prune(now time.Time) {
 	}
 }
 func (m *Manager) Guard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" || strings.HasPrefix(r.URL.Path, "/auth/") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if _, ok := m.session(r); ok {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
-	})
+	return guard(func(r *http.Request) bool { _, ok := m.session(r); return ok }, "/auth/login", next)
 }

@@ -46,9 +46,28 @@ func main() {
 		slog.Error("invalid management listener", "error", err)
 		os.Exit(1)
 	}
-	if os.Getenv("QUILLDNS_OIDC_ISSUER") == "" && host != "localhost" && host != "127.0.0.1" && host != "::1" {
-		slog.Error("unauthenticated management UI must bind to loopback")
+	password := os.Getenv("QUILLDNS_PASSWORD")
+	oidcSettings := auth.Config{
+		Issuer:        os.Getenv("QUILLDNS_OIDC_ISSUER"),
+		ClientID:      os.Getenv("QUILLDNS_OIDC_CLIENT_ID"),
+		ClientSecret:  os.Getenv("QUILLDNS_OIDC_CLIENT_SECRET"),
+		PublicURL:     os.Getenv("QUILLDNS_PUBLIC_URL"),
+		AllowedEmails: strings.Split(os.Getenv("QUILLDNS_OIDC_ALLOWED_EMAILS"), ","),
+	}
+	oidcEnabled := oidcSettings.Issuer != "" || oidcSettings.ClientID != "" || oidcSettings.ClientSecret != "" || oidcSettings.PublicURL != ""
+	if oidcEnabled && password != "" {
+		slog.Error("set either QUILLDNS_PASSWORD or the OIDC settings, not both")
 		os.Exit(1)
+	}
+	authMode := "none"
+	switch {
+	case oidcEnabled:
+		authMode = "oidc"
+	case password != "":
+		authMode = "password"
+	}
+	if authMode == "none" && host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		slog.Warn("management UI is reachable without sign-in; set QUILLDNS_PASSWORD to require one", "http", listen)
 	}
 	store, err := records.Open(data)
 	if err != nil {
@@ -100,10 +119,6 @@ func main() {
 	go func() { errch <- udp.ListenAndServe() }()
 	go func() { errch <- tcp.ListenAndServe() }()
 
-	authMode := "local"
-	if os.Getenv("QUILLDNS_OIDC_ISSUER") != "" {
-		authMode = "oidc"
-	}
 	networks := strings.Split(allowed, ",")
 	for i := range networks {
 		networks[i] = strings.TrimSpace(networks[i])
@@ -112,20 +127,23 @@ func main() {
 		DNSListen: dnsListen, HTTPListen: listen, AllowNetworks: networks, DataPath: data, AuthMode: authMode,
 		LogRetention: startupRetention,
 	}}).Handler()
-	var oidcManager *auth.Manager
-	oidcSettings := auth.Config{
-		Issuer:        os.Getenv("QUILLDNS_OIDC_ISSUER"),
-		ClientID:      os.Getenv("QUILLDNS_OIDC_CLIENT_ID"),
-		ClientSecret:  os.Getenv("QUILLDNS_OIDC_CLIENT_SECRET"),
-		PublicURL:     os.Getenv("QUILLDNS_PUBLIC_URL"),
-		AllowedEmails: strings.Split(os.Getenv("QUILLDNS_OIDC_ALLOWED_EMAILS"), ","),
+	// authenticator guards the whole management plane when sign-in is on.
+	var authenticator interface {
+		Routes(*http.ServeMux)
+		Guard(http.Handler) http.Handler
 	}
-	if oidcSettings.Issuer != "" || oidcSettings.ClientID != "" || oidcSettings.ClientSecret != "" || oidcSettings.PublicURL != "" {
+	switch authMode {
+	case "oidc":
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		oidcManager, err = auth.New(ctx, oidcSettings)
+		authenticator, err = auth.New(ctx, oidcSettings)
 		cancel()
 		if err != nil {
 			slog.Error("initialize OIDC", "error", err)
+			os.Exit(1)
+		}
+	case "password":
+		if authenticator, err = auth.NewPassword(password); err != nil {
+			slog.Error("initialize password sign-in", "error", err)
 			os.Exit(1)
 		}
 	}
@@ -133,8 +151,17 @@ func main() {
 	mux.Handle("/api/", api)
 	mux.Handle("GET /metrics", api)
 	mux.Handle("/", webassets.Handler())
-	if oidcManager != nil {
-		oidcManager.Routes(mux)
+	if authMode != "password" {
+		// /login is the password form; with no password there is nothing to
+		// sign in to there, so it leads into the console (OIDC signs in first).
+		mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+		})
+	}
+	var handler http.Handler = mux
+	if authenticator != nil {
+		authenticator.Routes(mux)
+		handler = authenticator.Guard(mux)
 	} else {
 		mux.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -142,13 +169,9 @@ func main() {
 			_, _ = w.Write([]byte(`{"mode":"disabled","authenticated":false}`))
 		})
 	}
-	var handler http.Handler = mux
-	if oidcManager != nil {
-		handler = oidcManager.Guard(mux)
-	}
 	httpServer := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	go func() { errch <- httpServer.ListenAndServe() }()
-	slog.Info("QuillDNS started", "dns", dnsListen, "http", listen, "allowed_networks", allowed)
+	slog.Info("QuillDNS started", "dns", dnsListen, "http", listen, "allowed_networks", allowed, "auth", authMode)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	select {
